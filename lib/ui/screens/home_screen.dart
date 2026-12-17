@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_controller.dart';
+import '../widgets/animated_paper_flip.dart';
+import '../widgets/printer_picker_sheet.dart';
 import 'calibration_wizard_screen.dart';
 import 'duplex_job_view.dart';
 import 'profiles_screen.dart';
@@ -24,41 +26,61 @@ class HomeScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final hasDoc = controller.document != null;
+        final profile = controller.activeProfile;
+
         return Scaffold(
           appBar: AppBar(
             title: Row(
               children: [
-                Icon(Icons.auto_stories_rounded, color: scheme.primary),
-                const SizedBox(width: 10),
-                const Text(
-                  'FlipPrint',
-                  style: TextStyle(fontWeight: FontWeight.w800),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.auto_stories_rounded,
+                    color: scheme.onPrimary,
+                    size: 19,
+                  ),
                 ),
+                const SizedBox(width: 10),
+                const Text('FlipPrint'),
               ],
             ),
             actions: [
-              IconButton(
-                tooltip: 'Printer Profiles',
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ProfilesScreen(controller: controller),
+              // 1-tap Printer Profile pill right in the header
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: ActionChip(
+                  onPressed: () => showPrinterPickerSheet(context, controller),
+                  avatar: Icon(
+                    profile.isCalibrated
+                        ? Icons.verified_rounded
+                        : Icons.print_rounded,
+                    size: 16,
+                    color: profile.isCalibrated
+                        ? scheme.secondary
+                        : scheme.primary,
+                  ),
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 135),
+                    child: Text(
+                      profile.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  );
-                },
-                icon: const Icon(Icons.print_outlined),
-              ),
-              IconButton(
-                tooltip: 'Calibrate Printer',
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          CalibrationWizardScreen(controller: controller),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.tune),
+                  ),
+                  side: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.7),
+                  ),
+                  backgroundColor: scheme.surface,
+                ),
               ),
             ],
           ),
@@ -77,8 +99,10 @@ class HomeScreen extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.error_outline,
-                                color: scheme.onErrorContainer),
+                            Icon(
+                              Icons.error_outline_rounded,
+                              color: scheme.onErrorContainer,
+                            ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
@@ -86,14 +110,17 @@ class HomeScreen extends StatelessWidget {
                                 style: TextStyle(
                                   color: scheme.onErrorContainer,
                                   fontSize: 13,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               onPressed: controller.clearError,
-                              icon: Icon(Icons.close,
-                                  color: scheme.onErrorContainer),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                color: scheme.onErrorContainer,
+                              ),
                             ),
                           ],
                         ),
@@ -101,9 +128,9 @@ class HomeScreen extends StatelessWidget {
                     ),
                   ),
                 Expanded(
-                  child: controller.document != null
+                  child: hasDoc
                       ? DuplexJobView(controller: controller)
-                      : _buildEmptyHome(context, scheme, isAndroid),
+                      : _buildCleanHome(context, scheme, isAndroid),
                 ),
               ],
             ),
@@ -113,252 +140,231 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildEmptyHome(
+  Widget _buildCleanHome(
     BuildContext context,
     ColorScheme scheme,
     bool isAndroid,
   ) {
     final profile = controller.activeProfile;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-      children: [
-        // Hero Action Card
-        Card(
-          color: scheme.primaryContainer.withValues(alpha: 0.38),
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: scheme.primary,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    Icons.flip_to_front_rounded,
-                    color: scheme.onPrimary,
-                    size: 28,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Perfect 2-Sided Printing on Any Printer',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'FlipPrint splits any PDF into Front & Back passes with exact page ordering, blank-sheet padding, and 180° rotation — 100% offline and lossless.',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed:
-                      controller.isBusy ? null : controller.pickPdfFromDevice,
-                  icon: controller.isBusy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.upload_file),
-                  label: Text(
-                    controller.isBusy
-                        ? (controller.busyMessage ?? 'Opening PDF…')
-                        : 'Select a PDF to Print',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Active Printer Profile Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+      child: Column(
+        children: [
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
+                    // Tactile animated 3D sheet preview
+                    const AnimatedPaperFlip(compact: true),
+                    const SizedBox(height: 18),
                     Text(
-                      'Active Printer Profile',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                      'Print both sides\non any printer',
+                      textAlign: TextAlign.center,
+                      style:
+                          Theme.of(context).textTheme.headlineMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                height: 1.15,
+                                letterSpacing: -0.5,
+                              ),
                     ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                ProfilesScreen(controller: controller),
-                          ),
-                        );
-                      },
-                      child: const Text('Change'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Icon(
-                      profile.isCalibrated
-                          ? Icons.verified
-                          : Icons.print_outlined,
-                      color: profile.isCalibrated
-                          ? scheme.secondary
-                          : scheme.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            profile.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          Text(
-                            profile.description,
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            CalibrationWizardScreen(controller: controller),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.tune, size: 18),
-                  label: const Text('Calibrate My Printer (2 sheets)'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Direct Print Integration Card (WhatsApp, Drive, Print Menu)
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.share_outlined, color: scheme.primary),
-                    const SizedBox(width: 10),
+                    const SizedBox(height: 10),
                     Text(
-                      'Print Directly From Any App',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
+                      'Pick a PDF or share one from WhatsApp & Drive.\nFlipPrint handles the page order, blanks & flip.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            height: 1.4,
                           ),
+                    ),
+                    const SizedBox(height: 26),
+
+                    // Primary CTA
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: controller.isBusy
+                            ? null
+                            : controller.pickPdfFromDevice,
+                        icon: controller.isBusy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.picture_as_pdf_rounded),
+                        label: Text(
+                          controller.isBusy
+                              ? (controller.busyMessage ?? 'Opening PDF…')
+                              : 'Select a PDF to Print',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 2-tile quick setup grid
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _QuickTile(
+                            icon: Icons.tune_rounded,
+                            iconColor: scheme.secondary,
+                            title: 'Calibrate',
+                            subtitle: profile.isCalibrated
+                                ? 'Calibrated ✓'
+                                : '2-sheet test',
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => CalibrationWizardScreen(
+                                    controller: controller,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: isAndroid
+                              ? _QuickTile(
+                                  icon: Icons.print_rounded,
+                                  iconColor: scheme.primary,
+                                  title: 'Print Menu',
+                                  subtitle: 'Enable in Drive',
+                                  onTap: controller.openSystemPrintSettings,
+                                )
+                              : _QuickTile(
+                                  icon: Icons.layers_rounded,
+                                  iconColor: scheme.primary,
+                                  title: 'Printers',
+                                  subtitle: 'Presets & custom',
+                                  onTap: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => ProfilesScreen(
+                                          controller: controller,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                const _IntegrationRow(
-                  number: '1',
-                  title: 'Share or Open With',
-                  detail:
-                      'Open a PDF in WhatsApp, Google Drive, Gmail, or Files and tap Share / Open With → FlipPrint.',
+              ),
+            ),
+          ),
+
+          // Quiet bottom tip pill
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: scheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.bolt_rounded,
+                  size: 18,
+                  color: scheme.secondary,
                 ),
-                if (isAndroid) ...[
-                  const SizedBox(height: 10),
-                  const _IntegrationRow(
-                    number: '2',
-                    title: 'Android Print Menu (Virtual Printer)',
-                    detail:
-                        'Enable "FlipPrint (Manual Duplex)" once in Android Print Settings so you can tap Print directly inside Drive or Chrome.',
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isAndroid
+                        ? 'Tip: In WhatsApp or Drive, tap Share → FlipPrint, or Print → FlipPrint.'
+                        : 'Tip: In WhatsApp, Files, or Drive, tap Share → FlipPrint.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
                   ),
-                  const SizedBox(height: 14),
-                  OutlinedButton.icon(
-                    onPressed: controller.openSystemPrintSettings,
-                    icon: const Icon(Icons.settings_outlined, size: 18),
-                    label: const Text('Open Android Print Settings'),
-                  ),
-                ],
+                ),
               ],
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
-class _IntegrationRow extends StatelessWidget {
-  const _IntegrationRow({
-    required this.number,
+class _QuickTile extends StatelessWidget {
+  const _QuickTile({
+    required this.icon,
+    required this.iconColor,
     required this.title,
-    required this.detail,
+    required this.subtitle,
+    required this.onTap,
   });
 
-  final String number;
+  final IconData icon;
+  final Color iconColor;
   final String title;
-  final String detail;
+  final String subtitle;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CircleAvatar(
-          radius: 12,
-          backgroundColor: scheme.primaryContainer,
-          child: Text(
-            number,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: scheme.onPrimaryContainer,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
             children: [
-              Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w700),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: iconColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(icon, color: iconColor, size: 20),
               ),
-              const SizedBox(height: 2),
-              Text(
-                detail,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
                     ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

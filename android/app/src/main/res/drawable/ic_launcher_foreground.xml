@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back sheet (teal-tinted duplex side) -->
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M38,24 L74,24 C77.3,24 80,26.7 80,30 L80,74 C80,77.3 77.3,80 74,80 L38,80 C34.7,80 32,77.3 32,74 L32,30 C32,26.7 34.7,24 38,24 Z" />
+
+    <!-- Front sheet (crisp white paper slightly offset) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,30 L64,30 C67.3,30 70,32.7 70,36 L70,78 C70,81.3 67.3,84 64,84 L30,84 C26.7,84 24,81.3 24,78 L24,36 C24,32.7 26.7,30 30,30 Z" />
+
+    <!-- Text lines on front sheet -->
+    <path
+        android:fillColor="#163E64"
+        android:pathData="M33,43 L61,43 C62.1,43 63,43.9 63,45 C63,46.1 62.1,47 61,47 L33,47 C31.9,47 31,46.1 31,45 C31,43.9 31.9,43 33,43 Z" />
+    <path
+        android:fillColor="#163E64"
+        android:fillAlpha="0.65"
+        android:pathData="M33,53 L57,53 C58.1,53 59,53.9 59,55 C59,56.1 58.1,57 57,57 L33,57 C31.9,57 31,56.1 31,55 C31,53.9 31.9,53 33,53 Z" />
+    <path
+        android:fillColor="#163E64"
+        android:fillAlpha="0.45"
+        android:pathData="M33,63 L50,63 C51.1,63 52,63.9 52,65 C52,66.1 51.1,67 50,67 L33,67 C31.9,67 31,66.1 31,65 C31,63.9 31.9,63 33,63 Z" />
+
+    <!-- Curved flip arrow on bottom-right -->
+    <path
+        android:strokeColor="#0D9488"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:pathData="M53,73 C60,79 73,77 77,67" />
+    <path
+        android:fillColor="#0D9488"
+        android:pathData="M78,61 L82,71 L71,69 Z" />
+</vector>

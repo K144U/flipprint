@@ -2,10 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/printer_profile.dart';
 import '../../state/app_controller.dart';
-import '../widgets/paper_flip_illustration.dart';
+import '../widgets/animated_paper_flip.dart';
 
-/// 4-step, 2-sheet guided Calibration Wizard that mathematically discovers
-/// ANY single-sided printer's exact paper-feed order and flip orientation.
+/// Tactile 4-step, 2-sheet Calibration Wizard with live 3D paper-flip visual,
+/// sticky bottom actions, and visual page-matching cards.
 class CalibrationWizardScreen extends StatefulWidget {
   const CalibrationWizardScreen({
     super.key,
@@ -22,6 +22,8 @@ class CalibrationWizardScreen extends StatefulWidget {
 class _CalibrationWizardScreenState extends State<CalibrationWizardScreen> {
   final _nameController = TextEditingController(text: 'My Printer');
   int _step = 0;
+  bool _pass1Printed = false;
+  bool _pass2Printed = false;
   bool? _letterIsY;
   bool? _arrowPointsDown;
   bool _showSameSideTip = false;
@@ -44,7 +46,7 @@ class _CalibrationWizardScreenState extends State<CalibrationWizardScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Saved calibrated profile "${profile.name}"!'),
+        content: Text('Saved calibrated printer "${profile.name}"!'),
       ),
     );
     Navigator.of(context).pop(profile);
@@ -66,14 +68,15 @@ class _CalibrationWizardScreenState extends State<CalibrationWizardScreen> {
           body: SafeArea(
             child: Column(
               children: [
-                // Step progress bar
+                // Smooth step bar
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
                   child: Row(
                     children: List.generate(4, (i) {
                       final active = i <= _step;
                       return Expanded(
-                        child: Container(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
                           height: 6,
                           margin: EdgeInsets.only(right: i < 3 ? 8 : 0),
                           decoration: BoxDecoration(
@@ -90,14 +93,14 @@ class _CalibrationWizardScreenState extends State<CalibrationWizardScreen> {
 
                 if (widget.controller.errorMessage != null)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                     child: Card(
                       color: scheme.errorContainer,
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Row(
                           children: [
-                            Icon(Icons.error_outline,
+                            Icon(Icons.error_outline_rounded,
                                 color: scheme.onErrorContainer),
                             const SizedBox(width: 10),
                             Expanded(
@@ -115,15 +118,17 @@ class _CalibrationWizardScreenState extends State<CalibrationWizardScreen> {
 
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                     child: switch (_step) {
-                      0 => _buildStepIntro(scheme),
-                      1 => _buildStepPass1(scheme, busy),
-                      2 => _buildStepPass2(scheme, busy),
-                      _ => _buildStepVerify(scheme),
+                      0 => _buildIntro(scheme),
+                      1 => _buildPass1(scheme),
+                      2 => _buildPass2(scheme),
+                      _ => _buildVerify(scheme),
                     },
                   ),
                 ),
+
+                _buildBottomBar(scheme, busy),
               ],
             ),
           ),
@@ -132,353 +137,429 @@ class _CalibrationWizardScreenState extends State<CalibrationWizardScreen> {
     );
   }
 
-  Widget _buildStepIntro(ColorScheme scheme) {
+  Widget _buildIntro(ColorScheme scheme) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor: scheme.primaryContainer,
-                      child: Icon(Icons.tune, color: scheme.onPrimaryContainer),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        '2-Sheet Perfect Alignment Test',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Every inkjet and laser printer feeds paper slightly differently. '
-                  'Load 2 blank sheets (scrap paper works great!) and FlipPrint will learn '
-                  'your printer\'s exact flip direction and page order in 30 seconds.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 18),
-                TextField(
-                  controller: _nameController,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Printer Name',
-                    hintText: 'e.g., Home HP DeskJet, Office Brother Laser',
-                    prefixIcon: Icon(Icons.print_outlined),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        const SizedBox(height: 8),
+        const AnimatedPaperFlip(
+          frontLabel: '1',
+          backLabel: 'X',
+          compact: true,
+        ),
+        const SizedBox(height: 18),
+        Text(
+          '2-Sheet Perfect Alignment',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Load 2 blank scrap sheets. FlipPrint learns your printer\'s exact flip direction and page order in 30 seconds.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.4,
+              ),
         ),
         const SizedBox(height: 24),
-        FilledButton.icon(
-          onPressed: () => setState(() => _step = 1),
-          icon: const Icon(Icons.arrow_forward),
-          label: const Text('Start Calibration'),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStepPass1(ColorScheme scheme, bool busy) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Step 1 of 3 — Print Front Test Sheets',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Tap below to print 2 lightweight test sheets on your printer:\n'
-                  '• Sheet 1 prints a giant "1" with an UP arrow\n'
-                  '• Sheet 2 prints a giant "3" with an UP arrow\n\n'
-                  'Important: In the system print dialog, select your real physical printer (not FlipPrint) and leave copies at 1.',
-                ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          await widget.controller.printCalibrationPass1();
-                        },
-                  icon: busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.print),
-                  label: const Text('Print Calibration Pass 1 (2 sheets)'),
-                ),
-              ],
+            padding: const EdgeInsets.all(16),
+            child: TextField(
+              controller: _nameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Name your printer',
+                hintText: 'e.g., Home HP DeskJet, Office Brother',
+                prefixIcon: Icon(Icons.print_rounded),
+              ),
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => setState(() => _step = 0),
-                child: const Text('Back'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: FilledButton.tonalIcon(
-                onPressed: () => setState(() => _step = 2),
-                icon: const Icon(Icons.check),
-                label: const Text('Pass 1 Printed — Next'),
-              ),
-            ),
-          ],
-        ),
       ],
     );
   }
 
-  Widget _buildStepPass2(ColorScheme scheme, bool busy) {
+  Widget _buildPass1(ColorScheme scheme) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _MiniCalSheet(glyph: '1', badge: 'SHEET 1', accent: scheme.primary),
+                    const SizedBox(width: 14),
+                    _MiniCalSheet(glyph: '3', badge: 'SHEET 2', accent: scheme.primary),
+                  ],
+                ),
+                const SizedBox(height: 18),
                 Text(
-                  'Step 2 of 3 — Flip Stack & Print Back Side',
+                  'Step 1 — Print Front Test Sheets',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const SizedBox(height: 14),
-                const PaperFlipIllustration(),
-                const SizedBox(height: 14),
-                const Text(
-                  '1. Take both printed sheets straight from the output tray together — do NOT shuffle or reverse them.\n'
-                  '2. Flip the 2-sheet stack over (left-to-right like turning a book page) so the blank side will be printed.\n'
-                  '3. Place them back in the paper tray and tap below to print "X" and "Y" on the backs.',
-                ),
-                const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          await widget.controller.printCalibrationPass2();
-                        },
-                  icon: busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.print),
-                  label: const Text('Print Calibration Pass 2 (X & Y)'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => setState(() => _step = 1),
-                child: const Text('Back'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: FilledButton.tonalIcon(
-                onPressed: () => setState(() => _step = 3),
-                icon: const Icon(Icons.arrow_forward),
-                label: const Text('Pass 2 Printed — Check Result'),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStepVerify(ColorScheme scheme) {
-    final canSave = _letterIsY != null && _arrowPointsDown != null;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Step 3 of 3 — Inspect Sheet "1"',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                       ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'Hold the sheet that has "1" upright on the front, then turn it left-to-right like turning a page in a book.',
-                ),
-                const SizedBox(height: 18),
-
-                // Question 1: X or Y
                 Text(
-                  '1. Which letter is on the back of Sheet "1"?',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
+                  'Tap Print below and select your real printer. It prints 2 lightweight sheets marked "1" and "3" with UP arrows.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.4,
                       ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ChoiceTile(
-                        bigSymbol: 'X',
-                        subtitle: 'Same-order feed',
-                        selected: _letterIsY == false,
-                        onTap: () => setState(() => _letterIsY = false),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _ChoiceTile(
-                        bigSymbol: 'Y',
-                        subtitle: 'Reverse-order feed',
-                        selected: _letterIsY == true,
-                        onTap: () => setState(() => _letterIsY = true),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 22),
-
-                // Question 2: Arrow UP or DOWN
-                Text(
-                  '2. On that same back side, which way does the arrow point?',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ChoiceTile(
-                        bigSymbol: '▲',
-                        subtitle: 'Points UP (upright)',
-                        selected: _arrowPointsDown == false,
-                        onTap: () => setState(() => _arrowPointsDown = false),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _ChoiceTile(
-                        bigSymbol: '▼',
-                        subtitle: 'Points DOWN (upside-down)',
-                        selected: _arrowPointsDown == true,
-                        onTap: () => setState(() => _arrowPointsDown = true),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-                TextButton.icon(
-                  onPressed: () =>
-                      setState(() => _showSameSideTip = !_showSameSideTip),
-                  icon: const Icon(Icons.help_outline, size: 18),
-                  label: const Text('Oops — both printed on the same side!'),
-                ),
-                if (_showSameSideTip)
-                  Container(
-                    margin: const EdgeInsets.only(top: 6),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: scheme.secondaryContainer.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Text(
-                      'No problem! Your printer feeds from the opposite face of the paper. '
-                      'Tap Back, retry with 2 fresh sheets, and when reloading the tray, '
-                      'flip the stack so the printed side faces the opposite direction (face-up instead of face-down, or vice versa).',
-                    ),
-                  ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 20),
-        FilledButton.icon(
-          onPressed: canSave ? _saveCalibration : null,
-          icon: const Icon(Icons.verified),
-          label: const Text('Save Calibrated Printer Profile'),
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton(
-          onPressed: () => setState(() => _step = 2),
-          child: const Text('Back to Pass 2'),
+      ],
+    );
+  }
+
+  Widget _buildPass2(ColorScheme scheme) {
+    return Column(
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                const AnimatedPaperFlip(frontLabel: '1', backLabel: 'X'),
+                const SizedBox(height: 16),
+                Text(
+                  'Step 2 — Flip & Reload Both Sheets',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '1. Take both sheets together without shuffling.\n'
+                  '2. Flip the stack left-to-right so blank sides face the print head.\n'
+                  '3. Place back in the tray & tap Print Back below.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.45,
+                      ),
+                ),
+              ],
+            ),
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildVerify(ColorScheme scheme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Hold Sheet "1" upright, then flip it left-to-right like turning a book page.',
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
+              ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          '1. Which letter is on the back of Sheet "1"?',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _VisualSheetChoice(
+                glyph: 'X',
+                arrowUp: true,
+                caption: 'Letter X',
+                selected: _letterIsY == false,
+                onTap: () => setState(() => _letterIsY = false),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _VisualSheetChoice(
+                glyph: 'Y',
+                arrowUp: true,
+                caption: 'Letter Y',
+                selected: _letterIsY == true,
+                onTap: () => setState(() => _letterIsY = true),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        Text(
+          '2. Which way does the arrow on that back side point?',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _VisualSheetChoice(
+                glyph: _letterIsY == true ? 'Y' : 'X',
+                arrowUp: true,
+                caption: 'Arrow UP (upright)',
+                selected: _arrowPointsDown == false,
+                onTap: () => setState(() => _arrowPointsDown = false),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _VisualSheetChoice(
+                glyph: _letterIsY == true ? 'Y' : 'X',
+                arrowUp: false,
+                caption: 'Arrow DOWN (flipped)',
+                selected: _arrowPointsDown == true,
+                onTap: () => setState(() => _arrowPointsDown = true),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: TextButton.icon(
+            onPressed: () =>
+                setState(() => _showSameSideTip = !_showSameSideTip),
+            icon: const Icon(Icons.help_outline_rounded, size: 18),
+            label: const Text('Both printed on the same side?'),
+          ),
+        ),
+        if (_showSameSideTip)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Text(
+              'Your printer feeds from the opposite face! Tap Back, retry with 2 fresh sheets, and reload them face-down instead of face-up (or vice versa).',
+              style: TextStyle(fontSize: 13),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildBottomBar(ColorScheme scheme, bool busy) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(
+          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        ),
+      ),
+      child: switch (_step) {
+        0 => FilledButton.icon(
+            onPressed: () => setState(() => _step = 1),
+            icon: const Icon(Icons.arrow_forward_rounded),
+            label: const Text('Start Calibration'),
+          ),
+        1 => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        await widget.controller.printCalibrationPass1();
+                        if (mounted) setState(() => _pass1Printed = true);
+                      },
+                icon: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.print_rounded),
+                label: Text(_pass1Printed
+                    ? 'Reprint Pass 1 (1 & 3)'
+                    : 'Print Front Sheets (1 & 3)'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => setState(() => _step = 0),
+                      child: const Text('Back'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => setState(() => _step = 2),
+                      icon: const Icon(Icons.check_rounded),
+                      label: const Text('Done — Next Step'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        2 => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: scheme.secondary,
+                  foregroundColor: scheme.onSecondary,
+                ),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        await widget.controller.printCalibrationPass2();
+                        if (mounted) setState(() => _pass2Printed = true);
+                      },
+                icon: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.flip_to_back_rounded),
+                label: Text(_pass2Printed
+                    ? 'Reprint Pass 2 (X & Y)'
+                    : 'Print Back Sheets (X & Y)'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => setState(() => _step = 1),
+                      child: const Text('Back'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => setState(() => _step = 3),
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      label: const Text('Check Result'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        _ => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton.icon(
+                onPressed: (_letterIsY != null && _arrowPointsDown != null)
+                    ? _saveCalibration
+                    : null,
+                icon: const Icon(Icons.verified_rounded),
+                label: const Text('Save Calibrated Printer'),
+              ),
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () => setState(() => _step = 2),
+                child: const Text('Back to Pass 2'),
+              ),
+            ],
+          ),
+      },
     );
   }
 }
 
-class _ChoiceTile extends StatelessWidget {
-  const _ChoiceTile({
-    required this.bigSymbol,
-    required this.subtitle,
+class _MiniCalSheet extends StatelessWidget {
+  const _MiniCalSheet({
+    required this.glyph,
+    required this.badge,
+    required this.accent,
+  });
+
+  final String glyph;
+  final String badge;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 96,
+      height: 124,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent, width: 1.8),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Icon(Icons.arrow_upward_rounded, size: 20, color: accent),
+          Text(
+            glyph,
+            style: TextStyle(
+              fontSize: 40,
+              fontWeight: FontWeight.w900,
+              height: 1,
+              color: accent,
+            ),
+          ),
+          Text(
+            badge,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VisualSheetChoice extends StatelessWidget {
+  const _VisualSheetChoice({
+    required this.glyph,
+    required this.arrowUp,
+    required this.caption,
     required this.selected,
     required this.onTap,
   });
 
-  final String bigSymbol;
-  final String subtitle;
+  final String glyph;
+  final bool arrowUp;
+  final String caption;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final fg = selected ? scheme.onPrimaryContainer : scheme.onSurface;
     return InkWell(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(18),
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
         decoration: BoxDecoration(
-          color: selected
-              ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.35),
-          borderRadius: BorderRadius.circular(16),
+          color: selected ? scheme.primaryContainer : scheme.surface,
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(
             color: selected ? scheme.primary : scheme.outlineVariant,
             width: selected ? 2.2 : 1,
@@ -486,24 +567,32 @@ class _ChoiceTile extends StatelessWidget {
         ),
         child: Column(
           children: [
+            Icon(
+              arrowUp
+                  ? Icons.arrow_upward_rounded
+                  : Icons.arrow_downward_rounded,
+              size: 24,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 4),
             Text(
-              bigSymbol,
+              glyph,
               style: TextStyle(
-                fontSize: 38,
+                fontSize: 36,
                 fontWeight: FontWeight.w900,
-                color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
+                height: 1,
+                color: fg,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
-              subtitle,
+              caption,
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? scheme.onPrimaryContainer
-                        : scheme.onSurfaceVariant,
-                  ),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
             ),
           ],
         ),
