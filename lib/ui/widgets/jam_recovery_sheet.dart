@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/engine/duplex_planner.dart';
+import '../../core/engine/imposition_planner.dart';
 import '../../state/app_controller.dart';
 
 enum JamRecoveryTab {
@@ -9,9 +9,6 @@ enum JamRecoveryTab {
   singleSheet,
 }
 
-/// Calm, zero-waste Jam & Printer Error Recovery bottom sheet.
-/// Lets the user tap the last page that printed cleanly and resumes ONLY the
-/// remaining sheets — or reprints 1 single crumpled sheet.
 Future<void> showJamRecoverySheet(
   BuildContext context,
   FlipPrintController controller, {
@@ -55,9 +52,9 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
     final plan = widget.controller.currentPlan;
     if (plan != null) {
       _lastCleanPass1 = widget.controller.pass1CompletedCount
-          .clamp(0, plan.pass1Pages.length);
+          .clamp(0, plan.pass1Sides.length);
       _lastCleanPass2 = widget.controller.pass2CompletedCount
-          .clamp(0, plan.pass2Pages.length);
+          .clamp(0, plan.pass2Sides.length);
     }
   }
 
@@ -115,7 +112,6 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
               ),
               const SizedBox(height: 16),
 
-              // Mode Selector
               SizedBox(
                 width: double.infinity,
                 child: SegmentedButton<JamRecoveryTab>(
@@ -161,10 +157,10 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
   Widget _buildPass1Recovery(
     BuildContext context,
     FlipPrintController ctrl,
-    DuplexPlan plan,
+    ImposedDuplexPlan plan,
     ColorScheme scheme,
   ) {
-    final remaining = DuplexPlanner.remainingPass1Pages(
+    final remaining = ImpositionPlanner.remainingPass1Sides(
       plan,
       completedCount: _lastCleanPass1,
     );
@@ -173,7 +169,7 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Tap the LAST Front page that printed cleanly:',
+          'Tap the LAST Front side that printed cleanly:',
           style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -188,9 +184,9 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
               selected: _lastCleanPass1 == 0,
               onSelected: (_) => setState(() => _lastCleanPass1 = 0),
             ),
-            for (var i = 0; i < plan.pass1Pages.length; i++)
+            for (var i = 0; i < plan.pass1Sides.length; i++)
               ChoiceChip(
-                label: Text(plan.pass1Pages[i].displayLabel),
+                label: Text(plan.pass1Sides[i].displayLabel),
                 selected: _lastCleanPass1 == i + 1,
                 onSelected: (_) => setState(() => _lastCleanPass1 = i + 1),
               ),
@@ -206,9 +202,9 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
           ),
           child: Text(
             remaining.isEmpty
-                ? 'All ${plan.pass1Pages.length} front sheets already printed! You can go straight to Flip & Back Side.'
-                : 'Remove any jammed sheet, keep the $_lastCleanPass1 good front ${_lastCleanPass1 == 1 ? "sheet" : "sheets"} in order, and print ONLY the remaining ${remaining.length}: '
-                    '${remaining.map((p) => p.displayLabel).join(", ")}.',
+                ? 'All ${plan.pass1Sides.length} front sheets already printed! Continue straight to Back Side.'
+                : 'Keep the $_lastCleanPass1 good front ${_lastCleanPass1 == 1 ? "sheet" : "sheets"} in order and print ONLY the remaining ${remaining.length}: '
+                    '${remaining.map((s) => s.displayLabel).join(", ")}.',
             style: const TextStyle(fontSize: 13, height: 1.35),
           ),
         ),
@@ -232,10 +228,10 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
   Widget _buildPass2Recovery(
     BuildContext context,
     FlipPrintController ctrl,
-    DuplexPlan plan,
+    ImposedDuplexPlan plan,
     ColorScheme scheme,
   ) {
-    final remaining = DuplexPlanner.remainingPass2Pages(
+    final remaining = ImpositionPlanner.remainingPass2Sides(
       plan,
       completedCount: _lastCleanPass2,
     );
@@ -244,7 +240,7 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Tap the LAST Back page that printed cleanly (in feed order):',
+          'Tap the LAST Back side that printed cleanly (in feed order):',
           style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -259,11 +255,9 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
               selected: _lastCleanPass2 == 0,
               onSelected: (_) => setState(() => _lastCleanPass2 = 0),
             ),
-            for (var i = 0; i < plan.pass2Pages.length; i++)
+            for (var i = 0; i < plan.pass2Sides.length; i++)
               ChoiceChip(
-                label: Text(
-                  '${i + 1}. ${plan.pass2Pages[i].displayLabel}',
-                ),
+                label: Text('${i + 1}. ${plan.pass2Sides[i].displayLabel}'),
                 selected: _lastCleanPass2 == i + 1,
                 onSelected: (_) => setState(() => _lastCleanPass2 = i + 1),
               ),
@@ -279,10 +273,10 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
           ),
           child: Text(
             remaining.isEmpty
-                ? 'All back pages have already printed!'
+                ? 'All back sides have already printed!'
                 : '1. Set aside the $_lastCleanPass2 already-finished ${_lastCleanPass2 == 1 ? "sheet" : "sheets"}.\n'
                     '2. Keep the remaining ${remaining.length} unprinted sheets in the tray.\n'
-                    '3. Tap below to print ONLY: ${remaining.map((p) => p.displayLabel).join(", ")}.',
+                    '3. Tap below to print ONLY: ${remaining.map((s) => s.displayLabel).join(", ")}.',
             style: const TextStyle(fontSize: 13, height: 1.4),
           ),
         ),
@@ -301,8 +295,8 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
           icon: const Icon(Icons.play_arrow_rounded),
           label: Text(
             remaining.isEmpty
-                ? 'All Back Pages Printed'
-                : 'Resume Back (${remaining.length} ${remaining.length == 1 ? "page" : "pages"} left)',
+                ? 'All Back Sides Printed'
+                : 'Resume Back (${remaining.length} ${remaining.length == 1 ? "side" : "sides"} left)',
           ),
         ),
       ],
@@ -312,7 +306,7 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
   Widget _buildSingleSheetRecovery(
     BuildContext context,
     FlipPrintController ctrl,
-    DuplexPlan plan,
+    ImposedDuplexPlan plan,
     ColorScheme scheme,
   ) {
     final safeSheetNum = _selectedSheetNumber.clamp(1, plan.sheets.length);
@@ -335,7 +329,7 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
             for (final s in plan.sheets.take(30))
               ChoiceChip(
                 label: Text(
-                  'S${s.sheetNumber}: ${s.front.displayLabel}/${s.back.displayLabel}',
+                  'S${s.sheetNumber}: ${s.front.displayLabel} / ${s.back.displayLabel}',
                 ),
                 selected: safeSheetNum == s.sheetNumber,
                 onSelected: (_) =>
@@ -352,7 +346,7 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
             borderRadius: BorderRadius.circular(14),
           ),
           child: Text(
-            sheet.back.isBlank
+            sheet.back.isCompletelyBlank
                 ? 'Sheet ${sheet.sheetNumber} only has Front (${sheet.front.displayLabel}) with a Blank back.'
                 : 'Load 1 blank sheet → Print Front (${sheet.front.displayLabel}) → Flip it → Print Back (${sheet.back.displayLabel}).',
             style: const TextStyle(fontSize: 13, height: 1.35),
@@ -372,7 +366,7 @@ class _JamRecoveryContentState extends State<_JamRecoveryContent> {
                 child: Text('Front (${sheet.front.displayLabel})'),
               ),
             ),
-            if (!sheet.back.isBlank) ...[
+            if (!sheet.back.isCompletelyBlank) ...[
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton.tonal(

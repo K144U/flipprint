@@ -281,6 +281,17 @@ class HomeScreen extends StatelessWidget {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: controller.isBusy
+                            ? null
+                            : controller.pickPhotosToPrint,
+                        icon: const Icon(Icons.photo_library_outlined, size: 19),
+                        label: const Text('Print Photos 2-Sided'),
+                      ),
+                    ),
                     const SizedBox(height: 16),
 
                     // 2-tile quick setup grid

@@ -41,6 +41,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
+
+            <!-- "Share Photo(s) -> FlipPrint (2-Sided)" from WhatsApp or Gallery -->
+            <intent-filter android:label="FlipPrint Photos (2-Sided)">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter android:label="FlipPrint Photos (2-Sided)">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!-- Virtual Android PrintService: appears right inside the system Print menu -->

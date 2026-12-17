@@ -6,7 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/engine/calibration_pdf_generator.dart';
-import '../core/engine/duplex_planner.dart';
+import '../core/engine/image_to_pdf_converter.dart';
+import '../core/engine/imposition_planner.dart';
 import '../core/engine/page_range_parser.dart';
 import '../core/models/print_checkpoint.dart';
 import '../core/models/printer_profile.dart';
@@ -38,13 +39,17 @@ class FlipPrintController extends ChangeNotifier {
   List<PrinterProfile> _profiles = List.of(PrinterProfile.defaultPresets);
   String _activeProfileId = PrinterProfile.defaultPresets.first.id;
   BindingEdge _bindingEdge = BindingEdge.longEdge;
+  ImpositionMode _impositionMode = ImpositionMode.normal;
+  int? _maxSheetsPerBatch;
+  bool _autoAlignLandscape = false;
 
   PdfDocumentInfo? _document;
   Uint8List? _firstPageThumbnail;
   String? _incomingSourceLabel;
   String _pageRangeInput = '';
   String? _pageRangeError;
-  DuplexPlan? _currentPlan;
+  List<PrintBatch> _batches = const [];
+  int _currentBatchIndex = 0;
 
   PrintPassStage _stage = PrintPassStage.readyForPass1;
   String? _activeJobId;
@@ -62,12 +67,54 @@ class FlipPrintController extends ChangeNotifier {
         orElse: () => _profiles.first,
       );
   BindingEdge get bindingEdge => _bindingEdge;
+  ImpositionMode get impositionMode => _impositionMode;
+  int? get maxSheetsPerBatch => _maxSheetsPerBatch;
+  bool get autoAlignLandscape => _autoAlignLandscape;
   PdfDocumentInfo? get document => _document;
   Uint8List? get firstPageThumbnail => _firstPageThumbnail;
   String? get incomingSourceLabel => _incomingSourceLabel;
   String get pageRangeInput => _pageRangeInput;
   String? get pageRangeError => _pageRangeError;
-  DuplexPlan? get currentPlan => _currentPlan;
+
+  List<PrintBatch> get batches => List.unmodifiable(_batches);
+  int get currentBatchIndex => _currentBatchIndex;
+  PrintBatch? get currentBatch => _batches.isEmpty
+      ? null
+      : _batches[_currentBatchIndex.clamp(0, _batches.length - 1)];
+  ImposedDuplexPlan? get currentPlan => currentBatch?.plan;
+
+  bool get hasMoreBatches =>
+      _batches.length > 1 && _currentBatchIndex < _batches.length - 1;
+
+  int get totalSheetsAcrossAllBatches =>
+      _batches.fold<int>(0, (sum, b) => sum + b.plan.totalSheets);
+
+  int get totalSelectedPagesAcrossAllBatches =>
+      _batches.fold<int>(0, (sum, b) => sum + b.plan.totalSelectedPages);
+
+  int get totalSheetsSavedAcrossAllBatches {
+    final p = totalSelectedPagesAcrossAllBatches;
+    final s = totalSheetsAcrossAllBatches;
+    return p > s ? p - s : 0;
+  }
+
+  /// Suggests Safe Batch Mode when a single pass exceeds 12 physical sheets.
+  bool get shouldSuggestBatching =>
+      _impositionMode != ImpositionMode.booklet &&
+      _maxSheetsPerBatch == null &&
+      totalSheetsAcrossAllBatches > 12;
+
+  /// Suggests a brief 10-second ink-dry countdown for likely inkjet profiles.
+  bool get suggestsInkDryWait {
+    final lower = '${activeProfile.name} ${activeProfile.description}'.toLowerCase();
+    if (lower.contains('laser')) return false;
+    return lower.contains('ink') ||
+        lower.contains('deskjet') ||
+        lower.contains('ecotank') ||
+        lower.contains('pixma') ||
+        activeProfile.reversePass2;
+  }
+
   PrintPassStage get stage => _stage;
   int get pass1CompletedCount => _pass1CompletedCount;
   int get pass2CompletedCount => _pass2CompletedCount;
@@ -147,6 +194,43 @@ class FlipPrintController extends ChangeNotifier {
     }
   }
 
+  /// Picks 1 or more photos (e.g. handwritten notes from WhatsApp/Gallery),
+  /// packs them into a crisp A4 PDF, and opens them straight in Duplex Studio!
+  Future<void> pickPhotosToPrint() async {
+    clearError();
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: true,
+        withData: false,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final paths = result.files
+          .map((f) => f.path)
+          .whereType<String>()
+          .where((p) => p.isNotEmpty)
+          .toList();
+      if (paths.isEmpty) return;
+
+      _setBusy(true, 'Converting ${paths.length} photo${paths.length == 1 ? "" : "s"} to PDF…');
+      final tempDir = await getTemporaryDirectory();
+      final outPdf =
+          '${tempDir.path}${Platform.pathSeparator}flipprint_photos_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      await ImageToPdfConverter.convertImagesToPdf(
+        imagePaths: paths,
+        outputPath: outPdf,
+      );
+
+      final label = paths.length == 1
+          ? 'Photo (1 page).pdf'
+          : 'Photos (${paths.length} pages).pdf';
+      await loadPdfFile(outPdf, displayName: label, source: 'share_photos');
+    } catch (e) {
+      _errorMessage = 'Could not convert photos to PDF: $e';
+      _setBusy(false);
+    }
+  }
+
   Future<void> loadPdfFile(
     String filePath, {
     String? displayName,
@@ -155,8 +239,6 @@ class FlipPrintController extends ChangeNotifier {
     _setBusy(true, 'Analyzing & checkpointing PDF…');
     _errorMessage = null;
     try {
-      // Persist a protected copy in ApplicationSupport so OS cache sweeps
-      // never destroy an in-progress duplex print job.
       String safePath = filePath;
       try {
         safePath = await _checkpointRepo.persistActiveJobPdf(filePath);
@@ -187,11 +269,16 @@ class FlipPrintController extends ChangeNotifier {
         pageCount: info.pageCount,
         fileSizeBytes: info.fileSizeBytes,
         isEncrypted: info.isEncrypted,
+        hasMixedOrientations: info.hasMixedOrientations,
       );
       _activeJobId = 'job_${DateTime.now().millisecondsSinceEpoch}';
       _incomingSourceLabel = _formatSourceLabel(source);
       _pageRangeInput = '';
       _pageRangeError = null;
+      _impositionMode = ImpositionMode.normal;
+      _maxSheetsPerBatch = null;
+      _currentBatchIndex = 0;
+      _autoAlignLandscape = false;
       _stage = PrintPassStage.readyForPass1;
       _pass1CompletedCount = 0;
       _pass2CompletedCount = 0;
@@ -208,8 +295,6 @@ class FlipPrintController extends ChangeNotifier {
     }
   }
 
-  /// Restores an interrupted print job directly from the saved [PrintCheckpoint]
-  /// — preserving the exact PDF, printer profile, page range, pass, and sheet counts!
   Future<void> resumeFromSavedCheckpoint() async {
     final cp = _savedCheckpoint;
     if (cp == null) return;
@@ -227,6 +312,10 @@ class FlipPrintController extends ChangeNotifier {
           ? cp.profileId
           : _profiles.first.id;
       _bindingEdge = cp.bindingEdge;
+      _impositionMode = cp.impositionMode;
+      _maxSheetsPerBatch = cp.maxSheetsPerBatch;
+      _currentBatchIndex = cp.currentBatchIndex;
+      _autoAlignLandscape = cp.autoAlignLandscape;
       _pageRangeInput = cp.pageRangeInput;
       _pass1CompletedCount = cp.pass1CompletedCount;
       _pass2CompletedCount = cp.pass2CompletedCount;
@@ -236,6 +325,7 @@ class FlipPrintController extends ChangeNotifier {
         pageCount: info.pageCount > 0 ? info.pageCount : cp.totalDocumentPages,
         fileSizeBytes: info.fileSizeBytes,
         isEncrypted: info.isEncrypted,
+        hasMixedOrientations: info.hasMixedOrientations,
       );
       _incomingSourceLabel = 'Resumed from Checkpoint';
       _stage = switch (cp.stage) {
@@ -249,6 +339,9 @@ class FlipPrintController extends ChangeNotifier {
       };
       _firstPageThumbnail = null;
       _recomputePlan();
+      if (_currentBatchIndex >= _batches.length && _batches.isNotEmpty) {
+        _currentBatchIndex = _batches.length - 1;
+      }
       notifyListeners();
 
       _fetchThumbnailAsync(cp.pdfPath);
@@ -266,12 +359,11 @@ class FlipPrintController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Closes the studio view while KEEPING any active unfinished checkpoint
-  /// safely stored so you can still resume from the Home screen!
   void closeDocument({bool clearCheckpoint = false}) {
     _document = null;
     _firstPageThumbnail = null;
-    _currentPlan = null;
+    _batches = const [];
+    _currentBatchIndex = 0;
     _incomingSourceLabel = null;
     _pageRangeInput = '';
     _pageRangeError = null;
@@ -300,12 +392,54 @@ class FlipPrintController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setImpositionMode(ImpositionMode mode) async {
+    _impositionMode = mode;
+    if (mode == ImpositionMode.booklet) {
+      _maxSheetsPerBatch = null;
+    }
+    _currentBatchIndex = 0;
+    _pass1CompletedCount = 0;
+    _pass2CompletedCount = 0;
+    _stage = PrintPassStage.readyForPass1;
+    _recomputePlan();
+    await _syncCheckpointIfOpen();
+    notifyListeners();
+  }
+
+  Future<void> setMaxSheetsPerBatch(int? sheets) async {
+    _maxSheetsPerBatch = (sheets != null && sheets > 0) ? sheets : null;
+    _currentBatchIndex = 0;
+    _pass1CompletedCount = 0;
+    _pass2CompletedCount = 0;
+    _stage = PrintPassStage.readyForPass1;
+    _recomputePlan();
+    await _syncCheckpointIfOpen();
+    notifyListeners();
+  }
+
+  Future<void> setAutoAlignLandscape(bool enabled) async {
+    _autoAlignLandscape = enabled;
+    await _syncCheckpointIfOpen();
+    notifyListeners();
+  }
+
   void setPageRangeInput(String value) {
     _pageRangeInput = value;
+    _currentBatchIndex = 0;
     _pass1CompletedCount = 0;
     _pass2CompletedCount = 0;
     _recomputePlan();
     _syncCheckpointIfOpen();
+    notifyListeners();
+  }
+
+  Future<void> advanceToNextBatch() async {
+    if (!hasMoreBatches) return;
+    _currentBatchIndex++;
+    _pass1CompletedCount = 0;
+    _pass2CompletedCount = 0;
+    _stage = PrintPassStage.readyForPass1;
+    await _persistCurrentCheckpoint(CheckpointStage.readyForPass1);
     notifyListeners();
   }
 
@@ -318,8 +452,6 @@ class FlipPrintController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Flips the 180° back rotation flag on [profile] when live camera
-  /// verification catches an upside-down back side.
   Future<PrinterProfile> autoFixProfileRotation(PrinterProfile profile) async {
     final fixed = profile.copyWith(
       rotatePass2ForLongEdge: !profile.rotatePass2ForLongEdge,
@@ -341,20 +473,20 @@ class FlipPrintController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Prints Pass 1 (or only the remaining Pass 1 pages if resuming after a jam!).
   Future<void> printPass1() async {
     final doc = _document;
-    final plan = _currentPlan;
-    if (doc == null || plan == null) return;
+    final batch = currentBatch;
+    if (doc == null || batch == null) return;
+    final plan = batch.plan;
 
-    final pagesToPrint = _pass1CompletedCount > 0
-        ? DuplexPlanner.remainingPass1Pages(
+    final sidesToPrint = _pass1CompletedCount > 0
+        ? ImpositionPlanner.remainingPass1Sides(
             plan,
             completedCount: _pass1CompletedCount,
           )
-        : plan.pass1Pages;
+        : plan.pass1Sides;
 
-    if (pagesToPrint.isEmpty) {
+    if (sidesToPrint.isEmpty) {
       _stage = plan.needsPass2
           ? PrintPassStage.waitingToFlip
           : PrintPassStage.completed;
@@ -370,7 +502,7 @@ class FlipPrintController extends ChangeNotifier {
     _setBusy(
       true,
       _pass1CompletedCount > 0
-          ? 'Preparing remaining ${pagesToPrint.length} front sheets…'
+          ? 'Preparing remaining ${sidesToPrint.length} front sheets…'
           : 'Preparing Front Side (Pass 1)…',
     );
     _errorMessage = null;
@@ -378,36 +510,37 @@ class FlipPrintController extends ChangeNotifier {
       final tempDir = await getTemporaryDirectory();
       final outPath =
           '${tempDir.path}${Platform.pathSeparator}flipprint_pass1_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      await _bridge.buildPassPdf(
+      await _bridge.buildImposedPassPdf(
         sourcePath: doc.filePath,
         outputPath: outPath,
-        pages: pagesToPrint,
+        sides: sidesToPrint,
+        autoAlignLandscape: _autoAlignLandscape,
       );
 
       final cleanTitle = _stripPdfExtension(doc.displayName);
-      final jobName = plan.isSinglePage
-          ? cleanTitle
+      final batchTag =
+          batch.totalBatches > 1 ? ' B${batch.batchNumber}/${batch.totalBatches}' : '';
+      final jobName = plan.isSinglePassOnly
+          ? '$cleanTitle$batchTag'
           : _pass1CompletedCount > 0
-              ? '$cleanTitle (Pass 1 Resume)'
-              : '$cleanTitle (Pass 1 - Front)';
+              ? '$cleanTitle$batchTag (Pass 1 Resume)'
+              : '$cleanTitle$batchTag (Pass 1 - Front)';
 
-      // Save checkpoint BEFORE launching Android/iOS print dialog so even if
-      // the OS kills FlipPrint while printing, progress is already saved!
       await _persistCurrentCheckpoint(
         plan.needsPass2
             ? CheckpointStage.waitingToFlip
             : CheckpointStage.completed,
-        overridePass1Completed: plan.pass1Pages.length,
+        overridePass1Completed: plan.pass1Sides.length,
       );
 
       _setBusy(false);
       await _bridge.printPdf(pdfPath: outPath, jobName: jobName);
 
-      _pass1CompletedCount = plan.pass1Pages.length;
+      _pass1CompletedCount = plan.pass1Sides.length;
       _stage = plan.needsPass2
           ? PrintPassStage.waitingToFlip
           : PrintPassStage.completed;
-      if (_stage == PrintPassStage.completed) {
+      if (_stage == PrintPassStage.completed && !hasMoreBatches) {
         await discardSavedCheckpoint();
       }
       notifyListeners();
@@ -417,22 +550,21 @@ class FlipPrintController extends ChangeNotifier {
     }
   }
 
-  /// Prints Pass 2 (or only the remaining Pass 2 back pages if resuming after a jam!).
   Future<void> printPass2() async {
     final doc = _document;
-    final plan = _currentPlan;
-    if (doc == null || plan == null || !plan.needsPass2) return;
+    final batch = currentBatch;
+    if (doc == null || batch == null || !batch.plan.needsPass2) return;
+    final plan = batch.plan;
 
-    final pagesToPrint = _pass2CompletedCount > 0
-        ? DuplexPlanner.remainingPass2Pages(
+    final sidesToPrint = _pass2CompletedCount > 0
+        ? ImpositionPlanner.remainingPass2Sides(
             plan,
             completedCount: _pass2CompletedCount,
           )
-        : plan.pass2Pages;
+        : plan.pass2Sides;
 
-    if (pagesToPrint.isEmpty) {
+    if (sidesToPrint.isEmpty) {
       _stage = PrintPassStage.completed;
-      await discardSavedCheckpoint();
       notifyListeners();
       return;
     }
@@ -440,7 +572,7 @@ class FlipPrintController extends ChangeNotifier {
     _setBusy(
       true,
       _pass2CompletedCount > 0
-          ? 'Preparing remaining ${pagesToPrint.length} back pages…'
+          ? 'Preparing remaining ${sidesToPrint.length} back sides…'
           : 'Preparing Back Side (Pass 2)…',
     );
     _errorMessage = null;
@@ -448,24 +580,25 @@ class FlipPrintController extends ChangeNotifier {
       final tempDir = await getTemporaryDirectory();
       final outPath =
           '${tempDir.path}${Platform.pathSeparator}flipprint_pass2_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      await _bridge.buildPassPdf(
+      await _bridge.buildImposedPassPdf(
         sourcePath: doc.filePath,
         outputPath: outPath,
-        pages: pagesToPrint,
+        sides: sidesToPrint,
+        autoAlignLandscape: _autoAlignLandscape,
       );
 
       final cleanTitle = _stripPdfExtension(doc.displayName);
+      final batchTag =
+          batch.totalBatches > 1 ? ' B${batch.batchNumber}/${batch.totalBatches}' : '';
       final jobName = _pass2CompletedCount > 0
-          ? '$cleanTitle (Pass 2 Resume)'
-          : '$cleanTitle (Pass 2 - Back)';
+          ? '$cleanTitle$batchTag (Pass 2 Resume)'
+          : '$cleanTitle$batchTag (Pass 2 - Back)';
 
       _setBusy(false);
       await _bridge.printPdf(pdfPath: outPath, jobName: jobName);
 
-      _pass2CompletedCount = plan.pass2Pages.length;
+      _pass2CompletedCount = plan.pass2Sides.length;
       _stage = PrintPassStage.completed;
-      // Keep checkpoint until user confirms completion or prints next PDF,
-      // in case printer jammed during Pass 2 and they tap "Printer Jammed"!
       await _persistCurrentCheckpoint(
         CheckpointStage.waitingToFlip,
         overridePass2Completed: 0,
@@ -477,12 +610,10 @@ class FlipPrintController extends ChangeNotifier {
     }
   }
 
-  /// Records a mid-Pass-1 printer error after [cleanlyPrintedCount] sheets,
-  /// saves the checkpoint immediately, and resumes printing ONLY remaining fronts.
   Future<void> recoverPass1FromSheet(int cleanlyPrintedCount) async {
-    final plan = _currentPlan;
+    final plan = currentPlan;
     if (plan == null) return;
-    _pass1CompletedCount = cleanlyPrintedCount.clamp(0, plan.pass1Pages.length);
+    _pass1CompletedCount = cleanlyPrintedCount.clamp(0, plan.pass1Sides.length);
     _stage = PrintPassStage.readyForPass1;
     await _persistCurrentCheckpoint(
       _pass1CompletedCount > 0
@@ -493,12 +624,10 @@ class FlipPrintController extends ChangeNotifier {
     await printPass1();
   }
 
-  /// Records a mid-Pass-2 printer error after [cleanlyPrintedCount] back pages,
-  /// saves the checkpoint immediately, and resumes printing ONLY remaining backs.
   Future<void> recoverPass2FromCount(int cleanlyPrintedCount) async {
-    final plan = _currentPlan;
+    final plan = currentPlan;
     if (plan == null) return;
-    _pass2CompletedCount = cleanlyPrintedCount.clamp(0, plan.pass2Pages.length);
+    _pass2CompletedCount = cleanlyPrintedCount.clamp(0, plan.pass2Sides.length);
     _stage = PrintPassStage.waitingToFlip;
     await _persistCurrentCheckpoint(
       _pass2CompletedCount > 0
@@ -509,21 +638,20 @@ class FlipPrintController extends ChangeNotifier {
     await printPass2();
   }
 
-  /// Prints Front (or Back) of ONE single damaged physical sheet (`sheetNumber`, 1-based).
   Future<void> reprintSingleSheet({
     required int sheetNumber,
     required bool printBack,
   }) async {
     final doc = _document;
-    final plan = _currentPlan;
+    final plan = currentPlan;
     if (doc == null || plan == null) return;
 
-    final miniPlan = DuplexPlanner.createSingleSheetReprintPlan(
+    final miniPlan = ImpositionPlanner.createSingleSheetReprintPlan(
       plan: plan,
       sheetNumber: sheetNumber,
     );
-    final pages = printBack ? miniPlan.pass2Pages : miniPlan.pass1Pages;
-    if (pages.isEmpty) return;
+    final sides = printBack ? miniPlan.pass2Sides : miniPlan.pass1Sides;
+    if (sides.isEmpty) return;
 
     _setBusy(
       true,
@@ -534,10 +662,11 @@ class FlipPrintController extends ChangeNotifier {
       final tempDir = await getTemporaryDirectory();
       final outPath =
           '${tempDir.path}${Platform.pathSeparator}flipprint_reprint_s${sheetNumber}_${printBack ? "b" : "f"}_${DateTime.now().millisecondsSinceEpoch}.pdf';
-      await _bridge.buildPassPdf(
+      await _bridge.buildImposedPassPdf(
         sourcePath: doc.filePath,
         outputPath: outPath,
-        pages: pages,
+        sides: sides,
+        autoAlignLandscape: _autoAlignLandscape,
       );
       _setBusy(false);
       await _bridge.printPdf(
@@ -662,7 +791,7 @@ class FlipPrintController extends ChangeNotifier {
   }
 
   Future<void> _syncCheckpointIfOpen() async {
-    if (_document == null || _currentPlan == null) return;
+    if (_document == null || _batches.isEmpty) return;
     final cpStage = switch (_stage) {
       PrintPassStage.readyForPass1 => _pass1CompletedCount > 0
           ? CheckpointStage.pass1Interrupted
@@ -681,8 +810,10 @@ class FlipPrintController extends ChangeNotifier {
     int? overridePass2Completed,
   }) async {
     final doc = _document;
-    final plan = _currentPlan;
-    if (doc == null || plan == null) return;
+    if (doc == null || _batches.isEmpty) return;
+
+    final allSelected =
+        _batches.expand((b) => b.selectedSourcePages).toList(growable: false);
 
     final cp = PrintCheckpoint(
       jobId: _activeJobId ?? 'job_${DateTime.now().millisecondsSinceEpoch}',
@@ -692,11 +823,15 @@ class FlipPrintController extends ChangeNotifier {
       profileId: activeProfile.id,
       bindingEdge: _bindingEdge,
       pageRangeInput: _pageRangeInput,
-      selectedZeroBasedPages: plan.selectedSourcePages,
+      selectedZeroBasedPages: allSelected,
       stage: cpStage,
       pass1CompletedCount: overridePass1Completed ?? _pass1CompletedCount,
       pass2CompletedCount: overridePass2Completed ?? _pass2CompletedCount,
       updatedAt: DateTime.now(),
+      impositionMode: _impositionMode,
+      maxSheetsPerBatch: _maxSheetsPerBatch,
+      currentBatchIndex: _currentBatchIndex,
+      autoAlignLandscape: _autoAlignLandscape,
     );
     _savedCheckpoint = cp;
     try {
@@ -709,7 +844,7 @@ class FlipPrintController extends ChangeNotifier {
   void _recomputePlan() {
     final doc = _document;
     if (doc == null) {
-      _currentPlan = null;
+      _batches = const [];
       _pageRangeError = null;
       return;
     }
@@ -720,16 +855,21 @@ class FlipPrintController extends ChangeNotifier {
     );
     if (!parsed.isValid) {
       _pageRangeError = parsed.errorMessage;
-      _currentPlan = null;
+      _batches = const [];
       return;
     }
 
     _pageRangeError = null;
-    _currentPlan = DuplexPlanner.createPlan(
+    _batches = ImpositionPlanner.createBatches(
       selectedZeroBasedPages: parsed.zeroBasedPages,
       profile: activeProfile,
       bindingEdge: _bindingEdge,
+      mode: _impositionMode,
+      maxSheetsPerBatch: _maxSheetsPerBatch,
     );
+    if (_currentBatchIndex >= _batches.length) {
+      _currentBatchIndex = 0;
+    }
   }
 
   void _setBusy(bool value, [String? message]) {
@@ -749,6 +889,7 @@ class FlipPrintController extends ChangeNotifier {
     return switch (source) {
       'print_service' => 'Received from Android Print Menu',
       'share' => 'Shared from another app',
+      'share_photos' => 'Converted from Photos',
       'view' => 'Opened with FlipPrint',
       'ios_open_in' => 'Opened from iOS Share / Files',
       _ => null,

@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/engine/duplex_planner.dart';
+import '../../core/engine/imposition_planner.dart';
 import '../../core/models/printer_profile.dart';
 import '../../state/app_controller.dart';
 import '../widgets/animated_paper_flip.dart';
@@ -8,8 +10,9 @@ import '../widgets/jam_recovery_sheet.dart';
 import '../widgets/printer_picker_sheet.dart';
 import '../widgets/sheet_preview_strip.dart';
 
-/// Streamlined, zero-clutter 2-step Duplex Printing Studio with a sticky
-/// thumb-friendly primary action bar at the bottom.
+/// Streamlined 2-step Duplex Studio supporting Normal 1-Up, 2-Up (4 pages/sheet),
+/// Folded Booklet, Safe Batch Chunking, Top-Sheet Guard, Optional Ink-Dry Timer,
+/// Mixed-Orientation Auto-Fix, Persistent Checkpoints, and Jam Recovery.
 class DuplexJobView extends StatefulWidget {
   const DuplexJobView({
     super.key,
@@ -26,17 +29,56 @@ class _DuplexJobViewState extends State<DuplexJobView> {
   final _rangeController = TextEditingController();
   bool _showPageRangeEditor = false;
 
+  Timer? _dryTimer;
+  int _drySecondsLeft = 0;
+  PrintPassStage _lastObservedStage = PrintPassStage.readyForPass1;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastObservedStage = widget.controller.stage;
+  }
+
   @override
   void dispose() {
+    _dryTimer?.cancel();
     _rangeController.dispose();
     super.dispose();
+  }
+
+  void _maybeStartDryTimer(FlipPrintController ctrl) {
+    if (ctrl.stage == PrintPassStage.waitingToFlip &&
+        _lastObservedStage != PrintPassStage.waitingToFlip &&
+        ctrl.suggestsInkDryWait) {
+      _dryTimer?.cancel();
+      _drySecondsLeft = 10;
+      _dryTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        if (_drySecondsLeft <= 1) {
+          timer.cancel();
+          setState(() => _drySecondsLeft = 0);
+        } else {
+          setState(() => _drySecondsLeft--);
+        }
+      });
+    } else if (ctrl.stage != PrintPassStage.waitingToFlip && _drySecondsLeft > 0) {
+      _dryTimer?.cancel();
+      _drySecondsLeft = 0;
+    }
+    _lastObservedStage = ctrl.stage;
   }
 
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
+    _maybeStartDryTimer(ctrl);
+
     final doc = ctrl.document!;
-    final plan = ctrl.currentPlan;
+    final batch = ctrl.currentBatch;
+    final plan = batch?.plan;
     final profile = ctrl.activeProfile;
     final scheme = Theme.of(context).colorScheme;
 
@@ -98,21 +140,22 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                                 children: [
                                   _BadgePill(
                                     label: plan != null
-                                        ? '${plan.totalSelectedPages}p → ${plan.totalSheets} ${plan.totalSheets == 1 ? "sheet" : "sheets"}'
+                                        ? '${ctrl.totalSelectedPagesAcrossAllBatches}p → ${ctrl.totalSheetsAcrossAllBatches} ${ctrl.totalSheetsAcrossAllBatches == 1 ? "sheet" : "sheets"}'
                                         : '${doc.pageCount} pages',
                                     bg: scheme.primaryContainer,
                                     fg: scheme.onPrimaryContainer,
                                   ),
-                                  if (plan != null && plan.sheetsSaved > 0)
+                                  if (ctrl.totalSheetsSavedAcrossAllBatches > 0)
                                     _BadgePill(
                                       icon: Icons.eco_rounded,
-                                      label: 'Saves ${plan.sheetsSaved}',
+                                      label:
+                                          'Saves ${ctrl.totalSheetsSavedAcrossAllBatches}',
                                       bg: scheme.secondaryContainer,
                                       fg: scheme.onSecondaryContainer,
                                     ),
                                   _BadgePill(
                                     icon: Icons.bookmark_added_rounded,
-                                    label: 'Checkpoint Saved',
+                                    label: 'Checkpoint',
                                     bg: scheme.surfaceContainerHighest,
                                     fg: scheme.onSurfaceVariant,
                                   ),
@@ -131,9 +174,45 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                   ),
                 ),
 
-                // 2. Clean 2-step indicator (only for multi-page docs)
-                if (plan != null && !plan.isSinglePage) ...[
-                  const SizedBox(height: 14),
+                // Safe Batch Banner (when split into multiple batches)
+                if (batch != null && batch.totalBatches > 1) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.view_agenda_rounded,
+                          size: 18,
+                          color: scheme.onPrimaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Safe Batch ${batch.batchNumber} of ${batch.totalBatches}  •  ${batch.pageSpanLabel} (${plan!.totalSheets} sheets)',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                // 2. Clean 2-step indicator
+                if (plan != null && !plan.isSinglePassOnly) ...[
+                  const SizedBox(height: 12),
                   _TwoStepBar(stage: ctrl.stage),
                 ],
 
@@ -144,16 +223,17 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                   _buildPass1Content(context, ctrl, doc.pageCount, plan, profile)
                 else if (ctrl.stage == PrintPassStage.waitingToFlip &&
                     plan != null)
-                  _buildFlipContent(context, plan, profile)
+                  _buildFlipContent(context, ctrl, plan, profile)
                 else if (plan != null)
-                  _buildCompletedContent(context, plan),
+                  _buildCompletedContent(context, ctrl, batch!, plan),
               ],
             ),
           ),
         ),
 
-        // 4. Sticky Bottom Action Bar (always within thumb reach!)
-        if (plan != null) _buildStickyBottomBar(context, ctrl, plan, scheme),
+        // 4. Sticky Bottom Action Bar
+        if (plan != null)
+          _buildStickyBottomBar(context, ctrl, batch!, plan, scheme),
       ],
     );
   }
@@ -162,38 +242,79 @@ class _DuplexJobViewState extends State<DuplexJobView> {
     BuildContext context,
     FlipPrintController ctrl,
     int totalPages,
-    DuplexPlan? plan,
+    ImposedDuplexPlan? plan,
     PrinterProfile profile,
   ) {
     final scheme = Theme.of(context).colorScheme;
     final isLongEdge = ctrl.bindingEdge == BindingEdge.longEdge;
+    final doc = ctrl.document!;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Quick Controls Strip (compact chips — no wall of controls!)
+        // Compact Quick-Controls Chips
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            // Binding toggle chip
+            // Layout mode (1-Up / 2-Up / Booklet)
             ActionChip(
-              onPressed: () => ctrl.setBindingEdge(
-                isLongEdge ? BindingEdge.shortEdge : BindingEdge.longEdge,
-              ),
+              onPressed: () => _showLayoutPickerSheet(context, ctrl),
               avatar: Icon(
-                isLongEdge
-                    ? Icons.menu_book_rounded
-                    : Icons.calendar_today_rounded,
+                ctrl.impositionMode == ImpositionMode.booklet
+                    ? Icons.auto_stories_rounded
+                    : ctrl.impositionMode == ImpositionMode.twoUp
+                        ? Icons.grid_view_rounded
+                        : Icons.crop_portrait_rounded,
                 size: 16,
                 color: scheme.primary,
               ),
               label: Text(
-                isLongEdge ? 'Flip: Book' : 'Flip: Notepad',
+                'Layout: ${ctrl.impositionMode.shortLabel}',
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               backgroundColor: scheme.surface,
             ),
+
+            // Safe Batch chip (hidden for booklet since booklets must stay 1 signature)
+            if (ctrl.impositionMode != ImpositionMode.booklet)
+              ActionChip(
+                onPressed: () => _showBatchPickerSheet(context, ctrl),
+                avatar: Icon(
+                  Icons.view_agenda_outlined,
+                  size: 16,
+                  color: ctrl.maxSheetsPerBatch != null
+                      ? scheme.secondary
+                      : scheme.primary,
+                ),
+                label: Text(
+                  ctrl.maxSheetsPerBatch == null
+                      ? 'Batch: All'
+                      : 'Batch: ${ctrl.maxSheetsPerBatch} sheets',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                backgroundColor: scheme.surface,
+              ),
+
+            // Flip style chip (auto-managed in Booklet mode)
+            if (ctrl.impositionMode != ImpositionMode.booklet)
+              ActionChip(
+                onPressed: () => ctrl.setBindingEdge(
+                  isLongEdge ? BindingEdge.shortEdge : BindingEdge.longEdge,
+                ),
+                avatar: Icon(
+                  isLongEdge
+                      ? Icons.menu_book_rounded
+                      : Icons.calendar_today_rounded,
+                  size: 16,
+                  color: scheme.primary,
+                ),
+                label: Text(
+                  isLongEdge ? 'Flip: Book' : 'Flip: Notepad',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                backgroundColor: scheme.surface,
+              ),
 
             // Printer profile quick switcher chip
             ActionChip(
@@ -213,7 +334,7 @@ class _DuplexJobViewState extends State<DuplexJobView> {
               backgroundColor: scheme.surface,
             ),
 
-            // Optional page range toggle chip
+            // Optional page range chip
             FilterChip(
               selected: _showPageRangeEditor || ctrl.pageRangeInput.isNotEmpty,
               onSelected: (v) => setState(() => _showPageRangeEditor = v),
@@ -227,6 +348,73 @@ class _DuplexJobViewState extends State<DuplexJobView> {
             ),
           ],
         ),
+
+        // Smart suggestion banner for large PDFs (>12 sheets)
+        if (ctrl.shouldSuggestBatching) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.shield_outlined,
+                    size: 18, color: scheme.onSecondaryContainer),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Large job (${ctrl.totalSheetsAcrossAllBatches} sheets) — use Safe Batches of 10 to prevent jams?',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => ctrl.setMaxSheetsPerBatch(10),
+                  child: const Text('Use 10/batch'),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        // Smart suggestion banner for mixed portrait/landscape PDFs
+        if (doc.hasMixedOrientations &&
+            ctrl.impositionMode == ImpositionMode.normal) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.screen_rotation_alt_rounded,
+                    size: 18, color: scheme.onPrimaryContainer),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Mixed portrait & landscape pages — auto-rotate upright?',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                Switch(
+                  value: ctrl.autoAlignLandscape,
+                  onChanged: ctrl.setAutoAlignLandscape,
+                ),
+              ],
+            ),
+          ),
+        ],
 
         if (_showPageRangeEditor || ctrl.pageRangeError != null) ...[
           const SizedBox(height: 12),
@@ -251,57 +439,33 @@ class _DuplexJobViewState extends State<DuplexJobView> {
         ],
 
         if (plan != null) ...[
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           Row(
             children: [
               Text(
-                'How sheets will print',
+                plan.mode == ImpositionMode.booklet
+                    ? 'Booklet sheets (fold in half)'
+                    : 'How sheets will print',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
               ),
               const Spacer(),
-              Text(
-                'Front: ${plan.pass1SequenceSummary}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
+              Flexible(
+                child: Text(
+                  'Front: ${plan.pass1SequenceSummary}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 10),
           SheetPreviewStrip(plan: plan, highlightBack: false),
-          const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: scheme.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.45),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline_rounded,
-                    size: 19, color: scheme.primary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    plan.isSinglePage
-                        ? 'Only 1 page selected — prints straight away in a single pass.'
-                        : 'Step 1 prints Front sides only. Pick your real printer in the print dialog, then FlipPrint will guide you to flip the stack.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                          height: 1.35,
-                        ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ],
     );
@@ -309,7 +473,8 @@ class _DuplexJobViewState extends State<DuplexJobView> {
 
   Widget _buildFlipContent(
     BuildContext context,
-    DuplexPlan plan,
+    FlipPrintController ctrl,
+    ImposedDuplexPlan plan,
     PrinterProfile profile,
   ) {
     final scheme = Theme.of(context).colorScheme;
@@ -318,14 +483,72 @@ class _DuplexJobViewState extends State<DuplexJobView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Top-Sheet Sanity Guard! Catches wrong-order reloads before wasting paper!
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: scheme.primary.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.visibility_rounded, color: scheme.primary, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Top-Sheet Check: Make sure "${plan.expectedFirstFeedFrontLabel}" is the sheet that will feed FIRST into your printer.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onPrimaryContainer,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Optional Ink-Dry Countdown pill (non-blocking)
+        if (_drySecondsLeft > 0) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: scheme.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: scheme.secondary.withValues(alpha: 0.5)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.timer_outlined, size: 18, color: scheme.secondary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Ink drying tip: wait ${_drySecondsLeft}s to avoid smudging or double-feeds (tap Print anytime).',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
         Card(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
             child: Column(
               children: [
                 AnimatedPaperFlip(
-                  frontLabel: '1',
-                  backLabel: plan.totalSelectedPages >= 2 ? '2' : '—',
+                  frontLabel: plan.mode == ImpositionMode.normal ? '1' : '1|2',
+                  backLabel: plan.mode == ImpositionMode.normal ? '2' : '3|4',
                   verticalFlip: verticalFlip,
                   rotateBack180: plan.pass2RotationDegrees == 180,
                 ),
@@ -340,7 +563,7 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                 const SizedBox(height: 12),
                 _StepBullet(
                   icon: Icons.layers_rounded,
-                  text: plan.hasOddPageCount &&
+                  text: plan.hasBlankBackSheet &&
                           !plan.shouldRemoveLastSheetBeforePass2
                       ? 'Keep ALL ${plan.totalSheets} sheets together — do not remove the last page'
                       : 'Take the whole printed stack together without shuffling',
@@ -349,7 +572,7 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                 _StepBullet(
                   icon: Icons.flip_rounded,
                   text: verticalFlip
-                      ? 'Flip the stack bottom-to-top so blank sides face the print head'
+                      ? 'Flip the stack along the short edge so blank sides face the print head'
                       : 'Flip the stack left-to-right like turning a book page',
                 ),
                 const SizedBox(height: 8),
@@ -362,41 +585,7 @@ class _DuplexJobViewState extends State<DuplexJobView> {
           ),
         ),
 
-        if (plan.hasOddPageCount) ...[
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: scheme.secondaryContainer.withValues(alpha: 0.65),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 18,
-                  color: scheme.onSecondaryContainer,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    plan.shouldRemoveLastSheetBeforePass2
-                        ? 'Odd page count: remove the last printed sheet before reloading.'
-                        : 'Odd page count handled automatically — a smart Blank back keeps every page aligned.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Row(
           children: [
             Text(
@@ -406,12 +595,16 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                   ),
             ),
             const Spacer(),
-            Text(
-              plan.pass2SequenceSummary,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.secondary,
-                    fontWeight: FontWeight.w700,
-                  ),
+            Flexible(
+              child: Text(
+                plan.pass2SequenceSummary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.secondary,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
             ),
           ],
         ),
@@ -421,8 +614,15 @@ class _DuplexJobViewState extends State<DuplexJobView> {
     );
   }
 
-  Widget _buildCompletedContent(BuildContext context, DuplexPlan plan) {
+  Widget _buildCompletedContent(
+    BuildContext context,
+    FlipPrintController ctrl,
+    PrintBatch batch,
+    ImposedDuplexPlan plan,
+  ) {
     final scheme = Theme.of(context).colorScheme;
+    final hasNextBatch = ctrl.hasMoreBatches;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
@@ -436,23 +636,31 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.check_rounded,
+                hasNextBatch ? Icons.layers_rounded : Icons.check_rounded,
                 size: 36,
                 color: scheme.onSecondaryContainer,
               ),
             ),
             const SizedBox(height: 16),
             Text(
-              '2-Sided Print Complete!',
+              hasNextBatch
+                  ? 'Batch ${batch.batchNumber} of ${batch.totalBatches} Done!'
+                  : plan.mode == ImpositionMode.booklet
+                      ? 'Booklet Ready to Fold!'
+                      : '2-Sided Print Complete!',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
             ),
             const SizedBox(height: 8),
             Text(
-              plan.sheetsSaved > 0
-                  ? '${plan.totalSelectedPages} pages printed on just ${plan.totalSheets} sheets — you saved ${plan.sheetsSaved} ${plan.sheetsSaved == 1 ? "sheet" : "sheets"} of paper.'
-                  : 'Your document has been sent to your printer.',
+              hasNextBatch
+                  ? 'Set this finished stack aside neatly, then tap below to start Batch ${batch.batchNumber + 1} of ${batch.totalBatches}.'
+                  : plan.mode == ImpositionMode.booklet
+                      ? 'Stack your ${plan.totalSheets} sheets together and fold along the center tick marks to read like a book!'
+                      : ctrl.totalSheetsSavedAcrossAllBatches > 0
+                          ? '${ctrl.totalSelectedPagesAcrossAllBatches} pages printed on just ${ctrl.totalSheetsAcrossAllBatches} sheets — you saved ${ctrl.totalSheetsSavedAcrossAllBatches} sheets of paper!'
+                          : 'Your document has been sent to your printer.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
@@ -467,7 +675,8 @@ class _DuplexJobViewState extends State<DuplexJobView> {
   Widget _buildStickyBottomBar(
     BuildContext context,
     FlipPrintController ctrl,
-    DuplexPlan plan,
+    PrintBatch batch,
+    ImposedDuplexPlan plan,
     ColorScheme scheme,
   ) {
     final busy = ctrl.isBusy;
@@ -496,16 +705,16 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                 label: Text(
                   busy
                       ? (ctrl.busyMessage ?? 'Preparing…')
-                      : plan.isSinglePage
-                          ? 'Print 1 Page'
+                      : plan.isSinglePassOnly
+                          ? 'Print ${plan.pass1Sides.length} ${plan.pass1Sides.length == 1 ? "Sheet" : "Sheets"}'
                           : ctrl.pass1CompletedCount > 0 &&
                                   ctrl.pass1CompletedCount <
-                                      plan.pass1Pages.length
-                              ? 'Resume Front · ${plan.pass1Pages.length - ctrl.pass1CompletedCount} left'
-                              : 'Print Front Side · ${plan.pass1Pages.length} ${plan.pass1Pages.length == 1 ? "sheet" : "sheets"}',
+                                      plan.pass1Sides.length
+                              ? 'Resume Front · ${plan.pass1Sides.length - ctrl.pass1CompletedCount} left'
+                              : 'Print Front Side · ${plan.pass1Sides.length} ${plan.pass1Sides.length == 1 ? "sheet" : "sheets"}',
                 ),
               ),
-              if (!plan.isSinglePage) ...[
+              if (!plan.isSinglePassOnly) ...[
                 const SizedBox(height: 4),
                 TextButton.icon(
                   onPressed: busy
@@ -516,7 +725,7 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                             initialTab: JamRecoveryTab.pass1,
                           ),
                   icon: const Icon(Icons.build_circle_outlined, size: 17),
-                  label: const Text('Printer Jammed / Start From Specific Sheet?'),
+                  label: const Text('Printer Jammed / Resume From Sheet?'),
                 ),
               ],
             ],
@@ -541,9 +750,9 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                   busy
                       ? (ctrl.busyMessage ?? 'Preparing…')
                       : ctrl.pass2CompletedCount > 0 &&
-                              ctrl.pass2CompletedCount < plan.pass2Pages.length
-                          ? 'Resume Back · ${plan.pass2Pages.length - ctrl.pass2CompletedCount} left'
-                          : 'Print Back Side · ${plan.pass2Pages.length} ${plan.pass2Pages.length == 1 ? "page" : "pages"}',
+                              ctrl.pass2CompletedCount < plan.pass2Sides.length
+                          ? 'Resume Back · ${plan.pass2Sides.length - ctrl.pass2CompletedCount} left'
+                          : 'Print Back Side · ${plan.pass2Sides.length} ${plan.pass2Sides.length == 1 ? "side" : "sides"}',
                 ),
               ),
               const SizedBox(height: 4),
@@ -571,36 +780,172 @@ class _DuplexJobViewState extends State<DuplexJobView> {
               ),
             ],
           ),
-        PrintPassStage.completed => Column(
-            mainAxisSize: MainAxisSize.min,
+        PrintPassStage.completed => Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => showJamRecoverySheet(
-                        context,
-                        ctrl,
-                        initialTab: plan.needsPass2
-                            ? JamRecoveryTab.pass2
-                            : JamRecoveryTab.singleSheet,
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => showJamRecoverySheet(
+                    context,
+                    ctrl,
+                    initialTab: plan.needsPass2
+                        ? JamRecoveryTab.pass2
+                        : JamRecoveryTab.singleSheet,
+                  ),
+                  icon: const Icon(Icons.build_circle_outlined, size: 18),
+                  label: const Text('Jam / Fix'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: ctrl.hasMoreBatches
+                    ? FilledButton.icon(
+                        onPressed: ctrl.advanceToNextBatch,
+                        icon: const Icon(Icons.arrow_forward_rounded),
+                        label: Text(
+                          'Next Batch (${batch.batchNumber + 1}/${batch.totalBatches})',
+                        ),
+                      )
+                    : FilledButton.icon(
+                        onPressed: ctrl.markJobFullyFinished,
+                        icon: const Icon(Icons.check_rounded),
+                        label: const Text('All Good — Done'),
                       ),
-                      icon: const Icon(Icons.build_circle_outlined, size: 18),
-                      label: const Text('Jam / Fix Sheet'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: ctrl.markJobFullyFinished,
-                      icon: const Icon(Icons.check_rounded),
-                      label: const Text('All Good — Done'),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
+      },
+    );
+  }
+
+  Future<void> _showLayoutPickerSheet(
+    BuildContext context,
+    FlipPrintController ctrl,
+  ) {
+    return showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Page Layout Mode',
+                  style: Theme.of(ctx)
+                      .textTheme
+                      .titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                for (final mode in ImpositionMode.values) ...[
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    tileColor: ctrl.impositionMode == mode
+                        ? scheme.primaryContainer.withValues(alpha: 0.6)
+                        : null,
+                    leading: Icon(
+                      mode == ImpositionMode.booklet
+                          ? Icons.auto_stories_rounded
+                          : mode == ImpositionMode.twoUp
+                              ? Icons.grid_view_rounded
+                              : Icons.crop_portrait_rounded,
+                      color: scheme.primary,
+                    ),
+                    title: Text(
+                      mode.title,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(mode.subtitle),
+                    trailing: ctrl.impositionMode == mode
+                        ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                        : null,
+                    onTap: () {
+                      ctrl.setImpositionMode(mode);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showBatchPickerSheet(
+    BuildContext context,
+    FlipPrintController ctrl,
+  ) {
+    final options = <(int?, String, String)>[
+      (null, 'All at once', 'Print the entire PDF in a single Front + Back pass'),
+      (5, '5 sheets per batch', 'Extra-safe for curled or thick paper'),
+      (10, '10 sheets per batch (Recommended)', 'Ideal for 20+ page notes & textbooks'),
+      (20, '20 sheets per batch', 'Faster batching for reliable laser printers'),
+    ];
+
+    return showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Safe Batch Size',
+                  style: Theme.of(ctx)
+                      .textTheme
+                      .titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Splitting big PDFs into smaller stacks stops double-feeds from ruining the whole document.',
+                  style: Theme.of(ctx)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                for (final (size, title, sub) in options) ...[
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    tileColor: ctrl.maxSheetsPerBatch == size
+                        ? scheme.secondaryContainer.withValues(alpha: 0.6)
+                        : null,
+                    title: Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(sub),
+                    trailing: ctrl.maxSheetsPerBatch == size
+                        ? Icon(Icons.check_circle_rounded,
+                            color: scheme.secondary)
+                        : null,
+                    onTap: () {
+                      ctrl.setMaxSheetsPerBatch(size);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                ],
+              ],
+            ),
+          ),
+        );
       },
     );
   }

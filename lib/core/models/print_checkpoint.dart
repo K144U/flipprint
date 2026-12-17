@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../engine/imposition_planner.dart';
 import 'printer_profile.dart';
 
 /// Persistent lifecycle stage of an active 2-pass manual duplex job.
@@ -27,6 +28,10 @@ class PrintCheckpoint {
     required this.pass1CompletedCount,
     required this.pass2CompletedCount,
     required this.updatedAt,
+    this.impositionMode = ImpositionMode.normal,
+    this.maxSheetsPerBatch,
+    this.currentBatchIndex = 0,
+    this.autoAlignLandscape = false,
   });
 
   final String jobId;
@@ -38,28 +43,37 @@ class PrintCheckpoint {
   final String pageRangeInput;
   final List<int> selectedZeroBasedPages;
   final CheckpointStage stage;
-
-  /// How many Pass 1 (Front) sheets printed cleanly before interruption/completion.
   final int pass1CompletedCount;
-
-  /// How many Pass 2 (Back) pages printed cleanly before interruption/completion.
   final int pass2CompletedCount;
-
   final DateTime updatedAt;
 
-  int get totalSheets => (selectedZeroBasedPages.length + 1) ~/ 2;
+  final ImpositionMode impositionMode;
+  final int? maxSheetsPerBatch;
+  final int currentBatchIndex;
+  final bool autoAlignLandscape;
+
+  int get totalSheets => switch (impositionMode) {
+        ImpositionMode.normal => (selectedZeroBasedPages.length + 1) ~/ 2,
+        ImpositionMode.twoUp ||
+        ImpositionMode.booklet =>
+          (selectedZeroBasedPages.length + 3) ~/ 4,
+      };
+
   bool get isResumable => stage != CheckpointStage.completed;
 
   String get statusHeadline {
+    final batchPrefix = (maxSheetsPerBatch != null && maxSheetsPerBatch! > 0)
+        ? 'Batch ${currentBatchIndex + 1} · '
+        : '';
     return switch (stage) {
       CheckpointStage.readyForPass1 =>
-        'Ready for Pass 1 · $totalSheets ${totalSheets == 1 ? "sheet" : "sheets"}',
+        '${batchPrefix}Ready for Pass 1 · $totalSheets ${totalSheets == 1 ? "sheet" : "sheets"}',
       CheckpointStage.pass1Interrupted =>
-        'Pass 1 paused · $pass1CompletedCount of $totalSheets fronts printed',
+        '${batchPrefix}Pass 1 paused · $pass1CompletedCount fronts printed',
       CheckpointStage.waitingToFlip =>
-        'Pass 1 done · Ready to flip & print backs',
+        '${batchPrefix}Pass 1 done · Ready to flip & print backs',
       CheckpointStage.pass2Interrupted =>
-        'Pass 2 paused · $pass2CompletedCount back ${pass2CompletedCount == 1 ? "page" : "pages"} printed',
+        '${batchPrefix}Pass 2 paused · $pass2CompletedCount back ${pass2CompletedCount == 1 ? "side" : "sides"} printed',
       CheckpointStage.completed => 'Completed',
     };
   }
@@ -77,6 +91,10 @@ class PrintCheckpoint {
     int? pass1CompletedCount,
     int? pass2CompletedCount,
     DateTime? updatedAt,
+    ImpositionMode? impositionMode,
+    int? maxSheetsPerBatch,
+    int? currentBatchIndex,
+    bool? autoAlignLandscape,
   }) {
     return PrintCheckpoint(
       jobId: jobId ?? this.jobId,
@@ -92,6 +110,10 @@ class PrintCheckpoint {
       pass1CompletedCount: pass1CompletedCount ?? this.pass1CompletedCount,
       pass2CompletedCount: pass2CompletedCount ?? this.pass2CompletedCount,
       updatedAt: updatedAt ?? this.updatedAt,
+      impositionMode: impositionMode ?? this.impositionMode,
+      maxSheetsPerBatch: maxSheetsPerBatch ?? this.maxSheetsPerBatch,
+      currentBatchIndex: currentBatchIndex ?? this.currentBatchIndex,
+      autoAlignLandscape: autoAlignLandscape ?? this.autoAlignLandscape,
     );
   }
 
@@ -108,6 +130,10 @@ class PrintCheckpoint {
         'pass1CompletedCount': pass1CompletedCount,
         'pass2CompletedCount': pass2CompletedCount,
         'updatedAt': updatedAt.toIso8601String(),
+        'impositionMode': impositionMode.name,
+        'maxSheetsPerBatch': maxSheetsPerBatch,
+        'currentBatchIndex': currentBatchIndex,
+        'autoAlignLandscape': autoAlignLandscape,
       };
 
   String encode() => jsonEncode(toJson());
@@ -125,6 +151,11 @@ class PrintCheckpoint {
       final binding = bindingName == BindingEdge.shortEdge.name
           ? BindingEdge.shortEdge
           : BindingEdge.longEdge;
+      final modeName = map['impositionMode'] as String? ?? '';
+      final mode = ImpositionMode.values.firstWhere(
+        (m) => m.name == modeName,
+        orElse: () => ImpositionMode.normal,
+      );
       return PrintCheckpoint(
         jobId: map['jobId'] as String,
         pdfPath: map['pdfPath'] as String,
@@ -141,6 +172,10 @@ class PrintCheckpoint {
         pass2CompletedCount: (map['pass2CompletedCount'] as num?)?.toInt() ?? 0,
         updatedAt: DateTime.tryParse(map['updatedAt'] as String? ?? '') ??
             DateTime.now(),
+        impositionMode: mode,
+        maxSheetsPerBatch: (map['maxSheetsPerBatch'] as num?)?.toInt(),
+        currentBatchIndex: (map['currentBatchIndex'] as num?)?.toInt() ?? 0,
+        autoAlignLandscape: (map['autoAlignLandscape'] as bool?) ?? false,
       );
     } catch (_) {
       return null;

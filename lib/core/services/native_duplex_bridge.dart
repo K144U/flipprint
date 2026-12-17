@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../engine/duplex_planner.dart';
+import '../engine/imposition_planner.dart';
 
 /// Metadata returned by the native PDF engine (PDFBox-Android / iOS PDFKit).
 class PdfDocumentInfo {
@@ -12,6 +13,7 @@ class PdfDocumentInfo {
     required this.pageCount,
     required this.fileSizeBytes,
     this.isEncrypted = false,
+    this.hasMixedOrientations = false,
   });
 
   final String filePath;
@@ -19,10 +21,11 @@ class PdfDocumentInfo {
   final int pageCount;
   final int fileSizeBytes;
   final bool isEncrypted;
+  final bool hasMixedOrientations;
 }
 
 /// Incoming PDF delivered from Android Share / Open-With / Virtual PrintService
-/// or iOS Share / Open-In.
+/// / Shared Photos, or iOS Share / Open-In.
 class IncomingPdfEvent {
   const IncomingPdfEvent({
     required this.filePath,
@@ -32,14 +35,9 @@ class IncomingPdfEvent {
 
   final String filePath;
   final String displayName;
-
-  /// e.g. 'print_service', 'share', 'view', 'ios_open_in'
   final String source;
 }
 
-/// Cross-platform bridge to native lossless PDF splitting, thumbnail rendering,
-/// OS printing (`PrintManager` on Android, `UIPrintInteractionController` on iOS),
-/// and incoming PDF intents / Android Virtual `PrintService`.
 class NativeDuplexBridge {
   NativeDuplexBridge._();
 
@@ -52,8 +50,6 @@ class NativeDuplexBridge {
 
   Stream<IncomingPdfEvent>? _incomingStream;
 
-  /// Stream of PDFs arriving while the app is open (via Share, Open With, or
-  /// Android's Virtual Print Service).
   Stream<IncomingPdfEvent> get incomingPdfs {
     _incomingStream ??= _incomingChannel.receiveBroadcastStream().map((event) {
       final map = Map<String, dynamic>.from(event as Map);
@@ -66,8 +62,6 @@ class NativeDuplexBridge {
     return _incomingStream!;
   }
 
-  /// Checks if the app was cold-launched with a PDF (via Share / Open With /
-  /// Android Virtual Print Service) and consumes it once.
   Future<IncomingPdfEvent?> consumeInitialIncomingPdf() async {
     final result = await _method.invokeMapMethod<String, dynamic>(
       'consumeInitialIncomingPdf',
@@ -80,7 +74,6 @@ class NativeDuplexBridge {
     );
   }
 
-  /// Inspects a local PDF file using the native vector PDF engine.
   Future<PdfDocumentInfo> inspectPdf(
     String filePath, {
     String? fallbackDisplayName,
@@ -103,10 +96,10 @@ class NativeDuplexBridge {
       pageCount: (result['pageCount'] as num).toInt(),
       fileSizeBytes: (result['fileSizeBytes'] as num?)?.toInt() ?? 0,
       isEncrypted: (result['isEncrypted'] as bool?) ?? false,
+      hasMixedOrientations: (result['hasMixedOrientations'] as bool?) ?? false,
     );
   }
 
-  /// Renders a lightweight PNG thumbnail for 0-based [pageIndex].
   Future<Uint8List?> renderPageThumbnail(
     String filePath,
     int pageIndex, {
@@ -123,9 +116,6 @@ class NativeDuplexBridge {
     return bytes;
   }
 
-  /// Losslessly builds a new PDF file at [outputPath] containing the exact
-  /// [pages] sequence (including blank padding pages and 180-degree rotations)
-  /// without rasterizing vector text.
   Future<String> buildPassPdf({
     required String sourcePath,
     required String outputPath,
@@ -148,9 +138,32 @@ class NativeDuplexBridge {
     return result;
   }
 
-  /// Hands [pdfPath] directly to the OS Print Manager (Android `PrintManager`
-  /// or iOS AirPrint `UIPrintInteractionController`), allowing the user to pick
-  /// any installed printer driver or Wi-Fi/USB printer.
+  /// Losslessly builds a Normal 1-Up, 2-Up, or Saddle-Stitch Booklet pass PDF
+  /// with optional automatic landscape alignment.
+  Future<String> buildImposedPassPdf({
+    required String sourcePath,
+    required String outputPath,
+    required List<ImposedSide> sides,
+    bool autoAlignLandscape = false,
+  }) async {
+    final result = await _method.invokeMethod<String>(
+      'buildImposedPassPdf',
+      {
+        'sourcePath': sourcePath,
+        'outputPath': outputPath,
+        'sides': sides.map((s) => s.toNativeMap()).toList(),
+        'autoAlignLandscape': autoAlignLandscape,
+      },
+    );
+    if (result == null) {
+      throw PlatformException(
+        code: 'BUILD_FAILED',
+        message: 'Failed to generate imposed pass PDF.',
+      );
+    }
+    return result;
+  }
+
   Future<bool> printPdf({
     required String pdfPath,
     required String jobName,
@@ -165,8 +178,6 @@ class NativeDuplexBridge {
     return launched ?? false;
   }
 
-  /// Opens Android's system Print Settings screen so the user can enable
-  /// FlipPrint's Virtual Print Service in 1 tap (no-op on iOS).
   Future<void> openSystemPrintSettings() async {
     try {
       await _method.invokeMethod<void>('openPrintSettings');

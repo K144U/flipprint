@@ -153,6 +153,42 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+            "buildImposedPassPdf" -> {
+                val sourcePath = call.argument<String>("sourcePath")
+                val outputPath = call.argument<String>("outputPath")
+                val rawSides = call.argument<List<Map<String, Any?>>>("sides")
+                val autoAlign = call.argument<Boolean>("autoAlignLandscape") ?: false
+                if (sourcePath.isNullOrBlank() || outputPath.isNullOrBlank() || rawSides == null) {
+                    result.error("INVALID_ARGS", "sourcePath, outputPath, and sides are required", null)
+                    return
+                }
+                val specs = rawSides.map { item ->
+                    ImposedSideSpec(
+                        leftSourceIndex = (item["leftSourceIndex"] as? Number)?.toInt(),
+                        rightSourceIndex = (item["rightSourceIndex"] as? Number)?.toInt(),
+                        isTwoPageSide = (item["isTwoPageSide"] as? Boolean) ?: false,
+                        rotation = (item["rotation"] as? Number)?.toInt() ?: 0,
+                        drawFoldMarks = (item["drawFoldMarks"] as? Boolean) ?: false,
+                    )
+                }
+                worker.execute {
+                    try {
+                        val path = PdfDuplexEngine.buildImposedPassPdf(
+                            applicationContext,
+                            sourcePath,
+                            outputPath,
+                            specs,
+                            autoAlign,
+                        )
+                        mainHandler.post { result.success(path) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("BUILD_ERROR", e.localizedMessage ?: "Failed to impose pass PDF", null)
+                        }
+                    }
+                }
+            }
+
             "printPdf" -> {
                 val pdfPath = call.argument<String>("pdfPath")
                 val jobName = call.argument<String>("jobName") ?: "FlipPrint Document"
@@ -193,6 +229,8 @@ class MainActivity : FlutterActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        val mime = intent.type ?: ""
+
         when (intent.action) {
             ACTION_FLIPPRINT_JOB -> {
                 val path = intent.getStringExtra(EXTRA_PDF_PATH) ?: return
@@ -214,8 +252,62 @@ class MainActivity : FlutterActivity() {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
                 if (uri != null) {
-                    copyUriToCacheAndDispatch(uri, "share")
+                    if (mime.startsWith("image/")) {
+                        convertImageUrisToPdfAndDispatch(listOf(uri), "share_photos")
+                    } else {
+                        copyUriToCacheAndDispatch(uri, "share")
+                    }
                 }
+            }
+
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris: List<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (!uris.isNullOrEmpty() && mime.startsWith("image/")) {
+                    convertImageUrisToPdfAndDispatch(uris, "share_photos")
+                }
+            }
+        }
+    }
+
+    private fun convertImageUrisToPdfAndDispatch(uris: List<Uri>, source: String) {
+        worker.execute {
+            val tempImages = mutableListOf<File>()
+            try {
+                val incomingDir = File(cacheDir, "incoming").apply { mkdirs() }
+                for ((idx, uri) in uris.withIndex()) {
+                    val imgFile = File(incomingDir, "img_${System.currentTimeMillis()}_$idx.tmp")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(imgFile).use { output ->
+                            input.copyTo(output, bufferSize = 16 * 1024)
+                            output.flush()
+                        }
+                    }
+                    if (imgFile.exists() && imgFile.length() > 0) {
+                        tempImages.add(imgFile)
+                    }
+                }
+                if (tempImages.isEmpty()) return@execute
+
+                val pdfOut = File(incomingDir, "photos_${System.currentTimeMillis()}.pdf")
+                PdfDuplexEngine.imagesToPdf(applicationContext, tempImages, pdfOut.absolutePath)
+
+                val label = if (tempImages.size == 1) {
+                    "Shared Photo.pdf"
+                } else {
+                    "Shared Photos (${tempImages.size} pages).pdf"
+                }
+                mainHandler.post {
+                    dispatchIncomingPdf(pdfOut.absolutePath, label, source)
+                }
+            } catch (_: Exception) {
+                // Ignore unreadable shared image safely
+            } finally {
+                tempImages.forEach { it.delete() }
             }
         }
     }

@@ -1,10 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/data/community_printers.dart';
+import '../../core/engine/profile_qr_codec.dart';
 import '../../core/models/printer_profile.dart';
 import '../../state/app_controller.dart';
+import '../widgets/qr_code_view.dart';
 import 'calibration_wizard_screen.dart';
+import 'profile_qr_scanner_screen.dart';
 
-class ProfilesScreen extends StatelessWidget {
+class ProfilesScreen extends StatefulWidget {
   const ProfilesScreen({
     super.key,
     required this.controller,
@@ -13,25 +17,94 @@ class ProfilesScreen extends StatelessWidget {
   final FlipPrintController controller;
 
   @override
+  State<ProfilesScreen> createState() => _ProfilesScreenState();
+}
+
+class _ProfilesScreenState extends State<ProfilesScreen> {
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scanProfileQr() async {
+    final imported = await Navigator.of(context).push<PrinterProfile>(
+      MaterialPageRoute(
+        builder: (_) => const ProfileQrScannerScreen(),
+      ),
+    );
+    if (!mounted || imported == null) return;
+    await widget.controller.saveCustomProfile(imported);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Imported "${imported.name}" via QR!')),
+    );
+  }
+
+  void _showShareQrDialog(PrinterProfile profile) {
+    final payload = ProfileQrCodec.encode(profile);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: Text(
+            'Share "${profile.name}"',
+            textAlign: TextAlign.center,
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              QrCodeView(data: payload, size: 220),
+              const SizedBox(height: 14),
+              Text(
+                'Scan this code from FlipPrint on another phone (Printers → Scan QR) to copy these exact duplex settings offline.',
+                textAlign: TextAlign.center,
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final communityResults = CommunityPrinters.search(_searchQuery);
 
     return ListenableBuilder(
-      listenable: controller,
+      listenable: widget.controller,
       builder: (context, _) {
-        final profiles = controller.profiles;
-        final activeId = controller.activeProfile.id;
+        final profiles = widget.controller.profiles;
+        final activeId = widget.controller.activeProfile.id;
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('Printer Profiles'),
+            actions: [
+              IconButton(
+                tooltip: 'Import Printer QR',
+                onPressed: _scanProfileQr,
+                icon: const Icon(Icons.qr_code_scanner_rounded),
+              ),
+            ],
           ),
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              // CTA Card for 2-sheet calibration
+              // CTA Card for 2-sheet calibration + QR Import
               Card(
-                color: scheme.primaryContainer.withValues(alpha: 0.45),
+                color: scheme.primaryContainer.withValues(alpha: 0.42),
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: Column(
@@ -39,36 +112,54 @@ class ProfilesScreen extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.auto_fix_high, color: scheme.primary),
+                          Icon(Icons.auto_fix_high_rounded,
+                              color: scheme.primary),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'Not sure which profile fits your printer?',
+                              'Set up your printer in 30 seconds',
                               style: Theme.of(context)
                                   .textTheme
                                   .titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w700),
+                                  ?.copyWith(fontWeight: FontWeight.w800),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Run our 2-sheet Calibration Wizard once — it tests your exact paper tray and saves a guaranteed alignment profile.',
+                        'Run the 2-sheet Calibration Wizard with camera recognition, or scan a teammate\'s QR profile.',
+                        style: TextStyle(fontSize: 13),
                       ),
                       const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => CalibrationWizardScreen(
-                                controller: controller,
-                              ),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => CalibrationWizardScreen(
+                                      controller: widget.controller,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.tune_rounded),
+                              label: const Text('Calibrate'),
                             ),
-                          );
-                        },
-                        icon: const Icon(Icons.tune),
-                        label: const Text('Run 2-Sheet Calibration Wizard'),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _scanProfileQr,
+                              icon: const Icon(Icons.qr_code_scanner_rounded,
+                                  size: 18),
+                              label: const Text('Scan QR'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -80,9 +171,9 @@ class ProfilesScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Saved & Preset Profiles',
+                    'Your Printers & Presets',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                         ),
                   ),
                   TextButton.icon(
@@ -98,13 +189,105 @@ class ProfilesScreen extends StatelessWidget {
                 _ProfileTile(
                   profile: profile,
                   isSelected: profile.id == activeId,
-                  onSelect: () => controller.selectProfile(profile.id),
+                  onSelect: () => widget.controller.selectProfile(profile.id),
+                  onShareQr: () => _showShareQrDialog(profile),
                   onDelete: profile.isPreset
                       ? null
-                      : () => controller.deleteCustomProfile(profile.id),
+                      : () => widget.controller.deleteCustomProfile(profile.id),
                 ),
                 const SizedBox(height: 10),
               ],
+
+              const SizedBox(height: 18),
+
+              // Community Offline Printer Directory
+              Text(
+                'Community Printer Directory (Offline)',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _searchController,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                decoration: InputDecoration(
+                  hintText: 'Search HP, Epson L3250, Canon G3010, Brother…',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear_rounded),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              if (communityResults.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  child: Text(
+                    'No matching model in offline list — run the 2-sheet Calibration Wizard above to support ANY printer!',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                )
+              else
+                for (final entry in communityResults.take(12)) ...[
+                  Card(
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: entry.isInkjet
+                            ? scheme.secondaryContainer
+                            : scheme.primaryContainer,
+                        child: Icon(
+                          entry.isInkjet
+                              ? Icons.water_drop_outlined
+                              : Icons.print_rounded,
+                          size: 18,
+                          color: entry.isInkjet
+                              ? scheme.onSecondaryContainer
+                              : scheme.onPrimaryContainer,
+                        ),
+                      ),
+                      title: Text(
+                        entry.fullName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        entry.profile.description,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: FilledButton.tonal(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(68, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: () async {
+                          await widget.controller
+                              .saveCustomProfile(entry.profile);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Selected "${entry.fullName}"!'),
+                            ),
+                          );
+                        },
+                        child: const Text('Use'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
             ],
           ),
         );
@@ -210,7 +393,7 @@ class ProfilesScreen extends StatelessWidget {
 
     nameCtrl.dispose();
     if (created != null) {
-      await controller.saveCustomProfile(created);
+      await widget.controller.saveCustomProfile(created);
     }
   }
 }
@@ -220,12 +403,14 @@ class _ProfileTile extends StatelessWidget {
     required this.profile,
     required this.isSelected,
     required this.onSelect,
+    required this.onShareQr,
     this.onDelete,
   });
 
   final PrinterProfile profile;
   final bool isSelected;
   final VoidCallback onSelect;
+  final VoidCallback onShareQr;
   final VoidCallback? onDelete;
 
   @override
@@ -233,7 +418,7 @@ class _ProfileTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Card(
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(
           color: isSelected
               ? scheme.primary
@@ -242,7 +427,7 @@ class _ProfileTile extends StatelessWidget {
         ),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         onTap: onSelect,
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -321,12 +506,24 @@ class _ProfileTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (onDelete != null)
-                IconButton(
-                  tooltip: 'Delete profile',
-                  onPressed: onDelete,
-                  icon: Icon(Icons.delete_outline, color: scheme.error),
-                ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Share Profile QR',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onShareQr,
+                    icon: Icon(Icons.qr_code_2_rounded, color: scheme.primary),
+                  ),
+                  if (onDelete != null)
+                    IconButton(
+                      tooltip: 'Delete profile',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onDelete,
+                      icon: Icon(Icons.delete_outline, color: scheme.error),
+                    ),
+                ],
+              ),
             ],
           ),
         ),

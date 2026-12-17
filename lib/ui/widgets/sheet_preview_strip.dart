@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/engine/duplex_planner.dart';
+import '../../core/engine/imposition_planner.dart';
 
-/// Tactile horizontal strip showing every physical sheet (Front + Back) so users
-/// instantly see how pages land on paper without decoding raw page lists.
+/// Tactile horizontal strip showing every physical sheet (Front + Back) for
+/// Normal 1-Up, 2-Up (4 pages/sheet), and Folded Booklet imposition!
 class SheetPreviewStrip extends StatelessWidget {
   const SheetPreviewStrip({
     super.key,
@@ -11,7 +11,7 @@ class SheetPreviewStrip extends StatelessWidget {
     required this.highlightBack,
   });
 
-  final DuplexPlan plan;
+  final ImposedDuplexPlan plan;
   final bool highlightBack;
 
   @override
@@ -19,6 +19,7 @@ class SheetPreviewStrip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final visibleSheets = plan.sheets.take(20).toList();
     final remaining = plan.sheets.length - visibleSheets.length;
+    final cardWidth = plan.mode == ImpositionMode.normal ? 126.0 : 154.0;
 
     return SizedBox(
       height: 112,
@@ -52,8 +53,17 @@ class SheetPreviewStrip extends StatelessWidget {
           }
 
           final sheet = visibleSheets[index];
+          final frontText = sheet.front.isTwoPageSide
+              ? sheet.front.displayLabel
+              : 'P${sheet.front.leftSourceIndex! + 1}';
+          final backText = sheet.back.isCompletelyBlank
+              ? 'Blank'
+              : (sheet.back.isTwoPageSide
+                  ? sheet.back.displayLabel
+                  : 'P${sheet.back.leftSourceIndex! + 1}');
+
           return Container(
-            width: 126,
+            width: cardWidth,
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: scheme.surface,
@@ -66,7 +76,9 @@ class SheetPreviewStrip extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Sheet ${sheet.sheetNumber}',
+                  plan.mode == ImpositionMode.booklet
+                      ? 'Sheet ${sheet.sheetNumber} (Fold)'
+                      : 'Sheet ${sheet.sheetNumber}',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -80,7 +92,7 @@ class SheetPreviewStrip extends StatelessWidget {
                       Expanded(
                         child: _MiniPagePill(
                           tag: 'Front',
-                          value: '${sheet.front.sourcePageIndex! + 1}',
+                          value: frontText,
                           highlighted: !highlightBack,
                           isBlank: false,
                           accent: scheme.primary,
@@ -92,11 +104,9 @@ class SheetPreviewStrip extends StatelessWidget {
                       Expanded(
                         child: _MiniPagePill(
                           tag: 'Back',
-                          value: sheet.back.isBlank
-                              ? '—'
-                              : '${sheet.back.sourcePageIndex! + 1}',
+                          value: backText,
                           highlighted: highlightBack,
-                          isBlank: sheet.back.isBlank,
+                          isBlank: sheet.back.isCompletelyBlank,
                           accent: scheme.secondary,
                           container: scheme.secondaryContainer,
                           onContainer: scheme.onSecondaryContainer,
@@ -165,14 +175,17 @@ class _MiniPagePill extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            isBlank ? 'Blank' : 'P$value',
-            style: TextStyle(
-              fontSize: isBlank ? 11 : 14,
-              fontWeight: FontWeight.w800,
-              color: isBlank
-                  ? scheme.onSurfaceVariant
-                  : (highlighted ? onContainer : scheme.onSurface),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: isBlank ? 11 : 13.5,
+                fontWeight: FontWeight.w800,
+                color: isBlank
+                    ? scheme.onSurfaceVariant
+                    : (highlighted ? onContainer : scheme.onSurface),
+              ),
             ),
           ),
         ],

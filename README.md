@@ -17,7 +17,13 @@ FlipPrint takes any PDF (from WhatsApp, Google Drive, Gmail, Chrome, or Files), 
 - **2-Sheet Printer Calibration + Live Camera Recognition:** Prints 2 lightweight test sheets (`1`/`3` on front, `X`/`Y` on back) with dual QR alignment markers. Point your phone camera at the back of Sheet `1` to auto-detect page order, 0°/180° orientation, and even catch same-side printing mistakes — plus run an optional 1-sheet live camera verification check with 1-tap Auto-Fix.
 - **Persistent Checkpoints & Jam Recovery:** Automatically saves your active PDF and progress across app restarts and printer errors. If your printer jams mid-Pass-1 or mid-Pass-2, tap the last cleanly printed page to print **only the remaining sheets** — or fix 1 single crumpled sheet without wasting paper.
 - **Smart Odd-Page Handling:** On odd-page PDFs (e.g. 5 pages), FlipPrint automatically inserts a matching-size blank page in the exact Pass 2 slot (leading blank for reverse-order inkjets, trailing blank for face-down lasers) — so you **never** have to manually pull out the last page before flipping the stack.
+- **2-Up (4 pages/sheet) & Folded Booklet Mode:** Save up to 75% paper with side-by-side 2-Up duplex or print saddle-stitch folded booklets with subtle center fold tick marks.
+- **Safe Batch Mode & Top-Sheet Guard:** Split large 30–100+ page PDFs into safe 5/10/20-sheet batches with checkpoints between batches, a Pass 2 **Top-Sheet Check**, mixed portrait/landscape auto-alignment, and a gentle 10-second ink-dry timer for inkjets.
+- **WhatsApp / Gallery Photos → 2-Sided PDF:** Select multiple note photos in WhatsApp or Gallery → **Share → FlipPrint**, or tap **Print Photos 2-Sided** inside the app.
+- **Community Printer Directory & Offline QR Profile Sharing:** Search 20+ popular HP, Epson, Canon, Brother, Samsung & Pantum models offline, or share/import any calibrated printer profile via QR code in 1 second.
 - **Lossless Vector Quality:** Manipulates the PDF page tree directly using **PDFBox-Android** (Apache 2.0) on Android and Apple's built-in **PDFKit** on iOS — zero blurry rasterization, instant splitting, and 100% offline.
+
+See [docs/PLAY_STORE_GUIDE.md](docs/PLAY_STORE_GUIDE.md) for the complete step-by-step Google Play Store publishing checklist.
 - **Book (Long-Edge) & Flip-Up (Short-Edge)** binding + custom page ranges (`1-5, 8, 10-12`) + sheet-by-sheet blueprint preview.
 
 ---
