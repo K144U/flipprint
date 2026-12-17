@@ -4,6 +4,7 @@ import '../../core/engine/duplex_planner.dart';
 import '../../core/models/printer_profile.dart';
 import '../../state/app_controller.dart';
 import '../widgets/animated_paper_flip.dart';
+import '../widgets/jam_recovery_sheet.dart';
 import '../widgets/printer_picker_sheet.dart';
 import '../widgets/sheet_preview_strip.dart';
 
@@ -109,6 +110,12 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                                       bg: scheme.secondaryContainer,
                                       fg: scheme.onSecondaryContainer,
                                     ),
+                                  _BadgePill(
+                                    icon: Icons.bookmark_added_rounded,
+                                    label: 'Checkpoint Saved',
+                                    bg: scheme.surfaceContainerHighest,
+                                    fg: scheme.onSurfaceVariant,
+                                  ),
                                 ],
                               ),
                             ],
@@ -474,22 +481,45 @@ class _DuplexJobViewState extends State<DuplexJobView> {
         ),
       ),
       child: switch (ctrl.stage) {
-        PrintPassStage.readyForPass1 => FilledButton.icon(
-            onPressed: busy ? null : ctrl.printPass1,
-            icon: busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.print_rounded),
-            label: Text(
-              busy
-                  ? (ctrl.busyMessage ?? 'Preparing…')
-                  : plan.isSinglePage
-                      ? 'Print 1 Page'
-                      : 'Print Front Side · ${plan.pass1Pages.length} ${plan.pass1Pages.length == 1 ? "sheet" : "sheets"}',
-            ),
+        PrintPassStage.readyForPass1 => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton.icon(
+                onPressed: busy ? null : ctrl.printPass1,
+                icon: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.print_rounded),
+                label: Text(
+                  busy
+                      ? (ctrl.busyMessage ?? 'Preparing…')
+                      : plan.isSinglePage
+                          ? 'Print 1 Page'
+                          : ctrl.pass1CompletedCount > 0 &&
+                                  ctrl.pass1CompletedCount <
+                                      plan.pass1Pages.length
+                              ? 'Resume Front · ${plan.pass1Pages.length - ctrl.pass1CompletedCount} left'
+                              : 'Print Front Side · ${plan.pass1Pages.length} ${plan.pass1Pages.length == 1 ? "sheet" : "sheets"}',
+                ),
+              ),
+              if (!plan.isSinglePage) ...[
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => showJamRecoverySheet(
+                            context,
+                            ctrl,
+                            initialTab: JamRecoveryTab.pass1,
+                          ),
+                  icon: const Icon(Icons.build_circle_outlined, size: 17),
+                  label: const Text('Printer Jammed / Start From Specific Sheet?'),
+                ),
+              ],
+            ],
           ),
         PrintPassStage.waitingToFlip => Column(
             mainAxisSize: MainAxisSize.min,
@@ -510,33 +540,64 @@ class _DuplexJobViewState extends State<DuplexJobView> {
                 label: Text(
                   busy
                       ? (ctrl.busyMessage ?? 'Preparing…')
-                      : 'Print Back Side · ${plan.pass2Pages.length} ${plan.pass2Pages.length == 1 ? "page" : "pages"}',
+                      : ctrl.pass2CompletedCount > 0 &&
+                              ctrl.pass2CompletedCount < plan.pass2Pages.length
+                          ? 'Resume Back · ${plan.pass2Pages.length - ctrl.pass2CompletedCount} left'
+                          : 'Print Back Side · ${plan.pass2Pages.length} ${plan.pass2Pages.length == 1 ? "page" : "pages"}',
                 ),
               ),
-              const SizedBox(height: 6),
-              TextButton.icon(
-                onPressed: busy ? null : ctrl.resetStageToPass1,
-                icon: const Icon(Icons.replay_rounded, size: 17),
-                label: const Text('Reprint Front Side'),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => showJamRecoverySheet(
+                              context,
+                              ctrl,
+                              initialTab: JamRecoveryTab.pass1,
+                            ),
+                    icon: const Icon(Icons.build_circle_outlined, size: 17),
+                    label: const Text('Printer Jammed?'),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: busy ? null : ctrl.resetStageToPass1,
+                    icon: const Icon(Icons.replay_rounded, size: 17),
+                    label: const Text('Reprint Front'),
+                  ),
+                ],
               ),
             ],
           ),
-        PrintPassStage.completed => Row(
+        PrintPassStage.completed => Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: ctrl.resetStageToPass1,
-                  child: const Text('Print Again'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  onPressed: ctrl.pickPdfFromDevice,
-                  icon: const Icon(Icons.upload_file_rounded),
-                  label: const Text('Print Next PDF'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => showJamRecoverySheet(
+                        context,
+                        ctrl,
+                        initialTab: plan.needsPass2
+                            ? JamRecoveryTab.pass2
+                            : JamRecoveryTab.singleSheet,
+                      ),
+                      icon: const Icon(Icons.build_circle_outlined, size: 18),
+                      label: const Text('Jam / Fix Sheet'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: ctrl.markJobFullyFinished,
+                      icon: const Icon(Icons.check_rounded),
+                      label: const Text('All Good — Done'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

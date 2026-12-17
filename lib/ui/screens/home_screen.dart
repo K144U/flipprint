@@ -146,11 +146,88 @@ class HomeScreen extends StatelessWidget {
     bool isAndroid,
   ) {
     final profile = controller.activeProfile;
+    final checkpoint = controller.savedCheckpoint;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
       child: Column(
         children: [
+          // Prominent Checkpoint Resume Card whenever an unfinished print exists!
+          if (checkpoint != null && checkpoint.isResumable) ...[
+            Card(
+              color: scheme.secondaryContainer.withValues(alpha: 0.65),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.bookmark_added_rounded,
+                          color: scheme.onSecondaryContainer,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Resume Saved Checkpoint',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Discard checkpoint',
+                          onPressed: controller.discardSavedCheckpoint,
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: scheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      checkpoint.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                    Text(
+                      checkpoint.statusHeadline,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSecondaryContainer.withValues(alpha: 0.85),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(44),
+                        backgroundColor: scheme.secondary,
+                        foregroundColor: scheme.onSecondary,
+                      ),
+                      onPressed: controller.isBusy
+                          ? null
+                          : controller.resumeFromSavedCheckpoint,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: const Text('Resume Where You Left Off'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
           Expanded(
             child: Center(
               child: SingleChildScrollView(

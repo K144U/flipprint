@@ -285,4 +285,84 @@ class DuplexPlanner {
     }
     return results;
   }
+
+  /// Returns only the remaining Pass 1 (Front) pages after [completedCount]
+  /// sheets printed cleanly before a paper jam or printer error.
+  static List<PlannedPage> remainingPass1Pages(
+    DuplexPlan plan, {
+    required int completedCount,
+  }) {
+    final safeCount = completedCount.clamp(0, plan.pass1Pages.length);
+    return List.unmodifiable(plan.pass1Pages.sublist(safeCount));
+  }
+
+  /// Returns only the remaining Pass 2 (Back) pages in exact printer feed order
+  /// after [completedCount] back pages printed cleanly before an error.
+  static List<PlannedPage> remainingPass2Pages(
+    DuplexPlan plan, {
+    required int completedCount,
+  }) {
+    final safeCount = completedCount.clamp(0, plan.pass2Pages.length);
+    return List.unmodifiable(plan.pass2Pages.sublist(safeCount));
+  }
+
+  /// Creates a clean 1-sheet mini [DuplexPlan] to reprint a single crumpled or
+  /// jammed physical sheet (1-based [sheetNumber]) without touching the rest
+  /// of the stack.
+  static DuplexPlan createSingleSheetReprintPlan({
+    required DuplexPlan plan,
+    required int sheetNumber,
+  }) {
+    final sheet = plan.sheets.firstWhere(
+      (s) => s.sheetNumber == sheetNumber,
+      orElse: () => throw RangeError.range(
+        sheetNumber,
+        1,
+        plan.sheets.length,
+        'sheetNumber',
+      ),
+    );
+    final pages = <int>[
+      sheet.front.sourcePageIndex!,
+      if (!sheet.back.isBlank) sheet.back.sourcePageIndex!,
+    ];
+    return createPlan(
+      selectedZeroBasedPages: pages,
+      profile: plan.profile,
+      bindingEdge: plan.bindingEdge,
+    );
+  }
+
+  /// Simulates a real-world print interrupted mid-Pass-1 and/or mid-Pass-2,
+  /// followed by resuming with [remainingPass1Pages] and [remainingPass2Pages],
+  /// proving mathematically that zero sheets end up misaligned.
+  static List<SimulatedSheetResult> simulateInterruptedAndResumedPrint(
+    DuplexPlan plan, {
+    int? jamAfterPass1Count,
+    int? jamAfterPass2Count,
+  }) {
+    final p1Split = (jamAfterPass1Count ?? plan.pass1Pages.length)
+        .clamp(0, plan.pass1Pages.length);
+    final p1FirstBatch = plan.pass1Pages.sublist(0, p1Split);
+    final p1ResumeBatch = remainingPass1Pages(plan, completedCount: p1Split);
+    final combinedPass1 = [...p1FirstBatch, ...p1ResumeBatch];
+
+    final p2Split = (jamAfterPass2Count ?? plan.pass2Pages.length)
+        .clamp(0, plan.pass2Pages.length);
+    final p2FirstBatch = plan.pass2Pages.sublist(0, p2Split);
+    final p2ResumeBatch = remainingPass2Pages(plan, completedCount: p2Split);
+    final combinedPass2 = [...p2FirstBatch, ...p2ResumeBatch];
+
+    final resumedPlan = DuplexPlan(
+      selectedSourcePages: plan.selectedSourcePages,
+      profile: plan.profile,
+      bindingEdge: plan.bindingEdge,
+      sheets: plan.sheets,
+      pass1Pages: combinedPass1,
+      pass2Pages: combinedPass2,
+      shouldRemoveLastSheetBeforePass2: plan.shouldRemoveLastSheetBeforePass2,
+    );
+
+    return simulatePhysicalPrint(resumedPlan);
+  }
 }

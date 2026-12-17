@@ -15,6 +15,7 @@ FlipPrint is a free, open-source manual duplex PDF printing utility. Your privac
 
 ## 3. Permissions Used
 - **No broad storage permission:** FlipPrint uses the operating system's native document picker and Share / Print intents, accessing only the specific PDF you choose to print.
+- **Camera (optional):** Used only if you tap **Scan with Camera** inside the Printer Calibration Wizard to read FlipPrint's printed QR alignment markers in real time. Camera frames are analyzed strictly on-device and are never saved or transmitted.
 - **Notifications (Android 13+, optional):** Used solely to display a tap-to-open notification when you send a PDF to FlipPrint from Android's system Print dialog.
 
 ## 4. Analytics, Ads, and Third Parties
